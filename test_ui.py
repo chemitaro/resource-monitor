@@ -89,6 +89,11 @@ for (const [i, how] of (CFG.after || []).entries()) setTimeout(() => {
 setTimeout(() => {
   const polys = (n) => n.tag === "polyline" ? [n.attrs.points] : n.kids.flatMap(polys);
   const text = (id) => ids[id].textContent;
+  // A compact list: card text, and per line its text, link targets, titles and whether a cost button is there.
+  const all = (n) => [n].concat(n.kids.flatMap(all));
+  const lines = (id, key) => ({ [key]: document.getElementById(id).textContent, [key + "Lines"]: cls(document.getElementById(id), "line").map((li) => ({ text: li.textContent,
+    hrefs: all(li).filter((k) => k.tag === "a").map((k) => k.attrs.href), titles: all(li).map((k) => k.attrs.title).filter(Boolean),
+    cost: cls(li, "linkbtn").map((k) => k.textContent), tone: (cls(li, "mark")[0] || { attrs: {} }).attrs["data-tone"] || null })) });
   const open = (id) => { const b = cls(ids[id], "more").find((k) => k.tag === "button" && k.on.click); if (!b) return ""; b.on.click(); return text("sheet-title") + "\n" + text("sheet-body"); };
   console.log(JSON.stringify({ gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), orca: text("card-orca"), human: text("card-human"), speed: text("card-speed"),
     extSub: text("ext-sub"), weekSub: text("week-sub"), humanLinks: cls(ids["card-human"], "more").filter((k) => k.tag === "a").map((k) => k.attrs.href),
@@ -106,7 +111,12 @@ setTimeout(() => {
     intervalsMs: intervals.map(([ms]) => ms),
     burnLines: polys(ids["card-burn"]).length, burnPoly: polys(ids["card-burn"]), gemPoly: polys(ids["card-gemini"]),
     burnDots: (function f(n) { return (n.tag === "circle" && n.attrs.class === "dot" ? [n.attrs.cx] : []).concat(n.kids.flatMap(f)); })(ids["card-burn"]),
-    geminiSheet: open("card-gemini"), burnSheet: open("card-burn"), dotSheet: open("card-dot"), humanSheet: open("card-human") }));
+    geminiSheet: open("card-gemini"), burnSheet: open("card-burn"), dotSheet: open("card-dot"), humanSheet: open("card-human"),
+    ...lines("card-pr", "pr"), ...lines("streams", "streams"),
+    prMore: cls(ids["card-pr"], "more").map((k) => k.textContent),
+    prSheet: open("card-pr"), prSheetLines: lines("sheet-body", "x").xLines,
+    prCost: (() => { const b = cls(ids["card-pr"], "linkbtn")[0]; if (!b) return ""; b.on.click(); return text("sheet-title") + "\n" + text("sheet-body"); })(),
+    streamsSheet: open("streams") }));
 }, CFG.wait || 50);
 """
 
@@ -496,6 +506,127 @@ class SyntheticData(unittest.TestCase):
         self.assertEqual(r["orcaRows"], [])
         self.assertNotIn("b.orca", PAGE)
         self.assertNotIn("b.agents", PAGE)
+
+    # ---------- merged PRs ----------
+    def pr_data(self, count, linked=True, failed=None, usage=True):
+        t = time.time()
+        prs = [{"repo": f"owner/repo-{i % 4}" if i else "owner/a-very-long-repository-name-for-the-phone", "number": 100 + i,
+                "merged": t - 600 * (i + 1), "issues": [245 + i, 9] if i == 0 else [245 + i] if i % 2 == 0 else []} for i in range(count)]
+        d = self.base()
+        d.update(d={"prs": prs, "repositories": 15, "failed": failed or []}, d_at=t - 120)
+        if usage:
+            rows = [{"project": "a-very-long-repository-name-for-the-phone", "issue": "iss-00245", "tokens": 1500, "e": 0.5, "a": 1.0, "t": t - 3600, "role": "implement"}]
+            d["c"]["rows"] = rows if linked else []
+        else:
+            d["c"] = None
+        return d
+
+    def test_pr_card_shows_count_repositories_and_the_latest_three_in_one_line_each(self):
+        r = render(self.pr_data(30))
+        self.assertTrue(r["pr"].startswith("30件5リポジトリ"), r["pr"])  # distinct repos among the PRs, not the 15 fetched
+        self.assertEqual(len(r["prLines"]), 3)
+        self.assertIn("全30件", r["prMore"])
+        first, second = r["prLines"][0], r["prLines"][1]
+        # Compact: the first Issue and "+N", the cost, a short time; the CI link is in the sheet only.
+        self.assertRegex(first["text"], r"^a-very-long-repository-name-for-the-phone#100iss-00245 \+1\$E \$0\.50(\d{2}:\d{2}|\d{1,2}/\d{1,2})$")
+        self.assertEqual(first["hrefs"], ["https://github.com/owner/a-very-long-repository-name-for-the-phone/pull/100"])
+        self.assertIn("owner/a-very-long-repository-name-for-the-phone #100", first["titles"])  # full name in the title
+        self.assertIn("iss-00245、iss-00009", first["titles"])
+        self.assertTrue(any(re.fullmatch(r"\d{1,2}/\d{1,2} \d{2}:\d{2}", x) for x in first["titles"]), first["titles"])
+        self.assertEqual(first["cost"], ["$E $0.50"])
+        # No linked usage: no cost and no "none" label; the time is still there.
+        self.assertEqual(second["cost"], [])
+        self.assertNotIn("紐づく利用なし", r["pr"])
+        self.assertNotIn("$E", second["text"])
+        self.assertRegex(second["text"], r"(\d{2}:\d{2}|\d{1,2}/\d{1,2})$")
+        for gone in ("観測", "取得できなかった", "取得の対象", "15リポジトリ"):
+            self.assertNotIn(gone, r["pr"])
+
+    def test_pr_sheet_lists_every_pr_and_keeps_the_fetch_target_apart(self):
+        r = render(self.pr_data(30))
+        self.assertTrue(r["prSheet"].startswith("直近のマージ済みPR（全30件）"), r["prSheet"][:40])
+        self.assertEqual(len(r["prSheetLines"]), 30)
+        self.assertEqual(len(r["prSheetLines"][0]["hrefs"]), 2)  # PR and CI
+        self.assertIn("PR のあるリポジトリ5", r["prSheet"])
+        self.assertIn("取得の対象15リポジトリ", r["prSheet"])
+        self.assertIn("2分前", r["prSheet"])
+        self.assertNotIn("紐づく利用なし", r["prSheet"])
+        self.assertIn("iss-00245iss-00009", r["prSheet"])  # every Issue
+        self.assertIn("CI", r["prSheet"])
+
+    def test_pr_cost_opens_the_usage_detail(self):
+        r = render(self.pr_data(3))
+        self.assertTrue(r["prCost"].startswith("owner/a-very-long-repository-name-for-the-phone #100 の利用（直近7日）"), r["prCost"][:80])
+        self.assertIn("1,500", r["prCost"])
+        self.assertIn("ロール別", r["prCost"])
+
+    def test_pr_card_with_few_unlinked_partial_and_missing_usage(self):
+        r = render(self.pr_data(2, linked=False, failed=["owner/broken"]))
+        self.assertEqual(len(r["prLines"]), 2)
+        self.assertEqual([x["cost"] for x in r["prLines"]], [[], []])
+        self.assertIn("全2件", r["prMore"])
+        self.assertIn("一部欠測", r["pr"])
+        self.assertIn("取得できなかったリポジトリowner/broken（対象外）", r["prSheet"])
+        r = render(self.pr_data(2, usage=False))
+        self.assertIn("費用 未取得", r["pr"])
+        self.assertIn("利用量を取得できていないため", r["prSheet"])
+
+    def test_pr_card_empty_waiting_and_failed(self):
+        r = render(self.pr_data(0))
+        self.assertIn("直近のマージ済みPRはありません", r["pr"])
+        self.assertEqual(r["prLines"], [])
+        self.assertEqual(r["prMore"], [])
+        r = render(self.pr_data(0, failed=["owner/broken"]))
+        self.assertIn("一部欠測", r["pr"])
+        self.assertEqual(r["prMore"], ["全0件"])
+        r = render(self.base())
+        self.assertIn("収集を待っています", r["pr"])
+        d = self.base()
+        d["d"] = None
+        self.assertIn("取得に失敗しました", render(d)["pr"])
+
+    def test_pr_line_keeps_cost_and_time_readable_on_phones(self):
+        css = PAGE[PAGE.index("/* Compact one-line rows"):]
+        css = css[:css.index("/* Sheet")]
+        self.assertIn(".line__id { display: flex; flex: 1 1 0; min-width: 5em;", css)
+        self.assertIn(".line__id .repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; }", css)
+        self.assertIn(".line__end { display: flex; align-items: baseline; gap: 8px; margin-left: auto; white-space: nowrap;", css)
+        self.assertIn("flex-wrap: wrap", css[css.index(".lines > li {"):][:80])
+
+    # ---------- collection status ----------
+    def test_streams_are_one_card_with_a_line_per_source_and_one_for_load(self):
+        t = time.time()
+        d = self.base()
+        d.update(d_at=t - 3 * 3600, d={"prs": []}, trial={"cpu": 0.4, "rss": 150.0, "p95": 12.0, "views": 9, "seconds": 3600, "samples": 60})
+        d["c"] = None
+        d["c_at"] = t - 900
+        r = render(d)
+        self.assertNotIn('id="streams"></div>', PAGE)
+        lines = r["streamsLines"]
+        self.assertEqual(len(lines), 5)
+        self.assertEqual([x["tone"] for x in lines], [None, "ok", "danger", "warn", "danger"])
+        self.assertEqual(lines[0]["text"], "—A　ホスト計測未取得")  # A: no live sample yet is missing, not a failure
+        self.assertIn("要確認", lines[2]["text"])
+        self.assertIn("遅延", lines[3]["text"])
+        self.assertNotIn("正常", lines[1]["text"])
+        self.assertEqual(lines[4]["text"], "✕計測器の負荷CPU 0.40% ・ RSS 150MiB")  # p95 only in the sheet
+        self.assertFalse(any("p95" in x for x in lines[4]["titles"]))
+        d["trial"] = {"cpu": 0.4, "rss": 50.0, "p95": 900.0}
+        self.assertEqual([x["tone"] for x in render(d)["streamsLines"]][-1], "danger")
+        for gone in ("分ごと", "目標", "標本", "直近の取得に失敗", "p95"):
+            self.assertNotIn(gone, r["streams"])
+        sheet = r["streamsSheet"]
+        for kept in ("1秒ごと", "5分ごと", "直近の取得に失敗", "目標 ≤1%", "目標 ≤100MiB", "目標 ≤200ms・9件", "60標本"):
+            self.assertIn(kept, sheet)
+
+    def test_streams_load_unmeasured_is_kept_apart(self):
+        r = render(self.base())
+        load = r["streamsLines"][-1]
+        self.assertEqual((load["tone"], load["text"]), (None, "—計測器の負荷未測定"))
+        self.assertIn("未測定です", r["streamsSheet"])
+        d = self.base(); d["trial"] = {"cpu": None, "rss": None, "p95": None}
+        load = render(d)["streamsLines"][-1]
+        self.assertEqual((load["tone"], load["text"]), (None, "—計測器の負荷CPU — ・ RSS —"))
 
 if __name__ == "__main__":
     unittest.main()

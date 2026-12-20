@@ -262,6 +262,21 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), en
   .odet, .orow[data-depth] .odet { margin-left: 20px; }
 }
 
+/* Compact one-line rows (merged PRs, collection status). The id shrinks with an ellipsis first; the end facts wrap to a second line only when even that does not fit. */
+.lines { display: grid; margin: 0; padding: 0; list-style: none; }
+.lines > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; padding: 5px 0; border-top: 1px solid var(--ds-border); font-size: 13px; min-width: 0; }
+.lines > li:first-child { border-top: 0; }
+.line__id { display: flex; flex: 1 1 0; min-width: 5em; max-width: max-content; overflow: hidden; white-space: nowrap; }
+.line__id .repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.line__id .num { flex: none; }
+.lines .grow { flex: 1 1 0; min-width: 6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line .badge { font-size: 11px; }
+.line__end { display: flex; align-items: baseline; gap: 8px; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.line__end .at { font-size: 12px; color: var(--ds-muted); }
+.linkbtn { padding: 0; border: 0; background: none; color: var(--ds-link); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.linkbtn:hover { text-decoration: underline; }
+.mark { display: inline-block; width: 1.4em; font-weight: 700; color: var(--tone-ink, var(--ds-muted)); }
+
 /* Sheet (one level of detail) */
 dialog.sheet { width: min(920px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--ds-border); border-radius: 12px; background: var(--ds-surface); color: var(--ds-text); box-shadow: var(--ds-shadow-l); }
 dialog.sheet::backdrop { background: rgb(10 14 22 / 45%); }
@@ -333,7 +348,7 @@ footer { max-width: 1320px; margin: 0 auto; padding: 0 var(--ds-gutter) 32px; co
   </section>
   <section class="band" aria-labelledby="h-stream">
     <h2 id="h-stream">取得の状態</h2>
-    <div class="grid" style="--min: 220px" id="streams"></div>
+    <article class="card" id="streams"></article>
   </section>
 </main>
 <footer>$E は実績にもとづく想定額で、請求額・残枠・現金支出ではありません。$A は利用時点の標準単価による API 換算の参考額です。時刻は日本時間で表示します。エージェントのロゴは orca-web 経由で stablyai/orca（MIT License）から、監視中の脈波は lucide（ISC License）から写しました（許諾の全文はこのページのソースの注記）。Claude・OpenAI・Gemini・Antigravity のロゴは各社の商標です。</footer>
@@ -422,6 +437,10 @@ const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const JST = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const JSTS = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const when = (t) => isNum(t) ? JST.format(new Date(t * 1000)) : "—";
+const JSTD = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric" });
+const JSTM = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit" });
+// Short time for one-line rows: the clock today (JST), the date before that. The full time goes in the title.
+const whenShort = (t) => !isNum(t) ? "—" : JSTD.format(new Date(t * 1000)) === JSTD.format(new Date()) ? JSTM.format(new Date(t * 1000)) : JSTD.format(new Date(t * 1000));
 const now = () => Math.floor(Date.now() / 1000);
 function dur(s) {
   if (!isNum(s)) return "—";
@@ -1217,59 +1236,117 @@ function pie(card, title, rows, keyFn, nameFn) {
 }
 
 // ---------- PRs ----------
+// Usage linked to a PR: repository name tail and Issue number both match (7 days of rows).
+function prUsage(p, rows) {
+  const tail = String(p.repo).split("/").pop();
+  const nums = new Set((p.issues || []).filter(isNum));
+  return nums.size ? rows.filter((r) => r.project === tail && nums.has(issueNo(r.issue))) : [];
+}
+const PR_NOTE = "費用はリポジトリ名の末尾と Issue 番号が一致した利用の小計（$E、直近7日）です。7日より前の利用は含みません。紐づく利用がない PR は費用を出しません。";
+// One line: repo#n (the repository may be cut, the title holds it in full), Issues, the cost only when usage is linked, and the merge time.
+// Compact (the card): the first Issue and "+N", a short time, no CI link. The sheet has every Issue, the CI link and the full time.
+function prLine(p, rows, compact) {
+  const safe = /^[\w.-]+\/[\w.-]+$/.test(p.repo);
+  const base = safe ? `https://github.com/${p.repo.split("/").map(encodeURIComponent).join("/")}/pull/${encodeURIComponent(p.number)}` : null;
+  const full = `${p.repo} #${p.number}${p.title ? ` ${p.title}` : ""}`;
+  const id = [el("span", { class: "repo" }, String(p.repo).split("/").pop()), el("span", { class: "num" }, `#${p.number}`)];
+  const rs = prUsage(p, rows);
+  const e = money(rs, "e");
+  return el("li", { class: "line" },
+    base ? el("a", { class: "line__id", href: base, target: "_blank", rel: "noopener noreferrer", title: full }, id) : el("span", { class: "line__id", title: full }, id),
+    base && !compact ? el("a", { class: "small", href: `${base}/checks`, target: "_blank", rel: "noopener noreferrer", title: `${p.repo} #${p.number} の CI` }, "CI") : null,
+    compact ? issueBadges(p.issues || []) : (p.issues || []).map((i) => el("span", { class: "badge" }, issueTag(i))),
+    el("span", { class: "line__end" },
+      rs.length ? el("button", { class: "linkbtn", type: "button", title: `${tok(sumTok(rs))} トークン ・ $E ${moneyText(e)}。押すと利用の詳細`,
+        on: { click: () => usageDetail(`${p.repo} #${p.number} の利用（直近7日）`, rs, PR_NOTE) } }, `$E ${e.none ? "未確定" : `${e.partial ? "≥" : ""}${usd(e.value)}`}`) : null,
+      compact ? el("span", { class: "at", title: when(p.merged) }, whenShort(p.merged)) : el("span", { class: "at" }, when(p.merged))));
+}
+const issueTag = (i) => `iss-${String(i).padStart(5, "0")}`;
+function issueBadges(list) {
+  if (!list.length) return null;
+  return el("span", { class: "badge", title: list.map(issueTag).join("、") }, issueTag(list[0]), list.length > 1 ? ` +${list.length - 1}` : null);
+}
 function renderPR() {
   const card = $("card-pr"), d = data.d;
   if (!d) return fill(card, el("p", { class: "empty" }, data.d === undefined ? "収集を待っています（10分ごと）。" : "取得に失敗しました。"));
   const prs = Array.isArray(d.prs) ? d.prs : [];
+  const failed = Array.isArray(d.failed) ? d.failed : [];
   const rows = rowsOf();
-  const head = cardHead(`${prs.length}件`, `${n(d.repositories)}リポジトリ・観測 ${ago(data.d_at)}`);
-  const safe = (repo) => /^[\w.-]+\/[\w.-]+$/.test(repo);
-  const items = prs.slice(0, 12).map((p) => {
-    const tail = String(p.repo).split("/").pop();
-    const nums = new Set((p.issues || []).filter(isNum));
-    const rs = nums.size ? rows.filter((r) => r.project === tail && nums.has(issueNo(r.issue))) : [];
-    const base = safe(p.repo) ? `https://github.com/${p.repo.split("/").map(encodeURIComponent).join("/")}/pull/${encodeURIComponent(p.number)}` : null;
-    return el("li", null,
-      el("span", { class: "grow" },
-        base ? el("a", { href: base, target: "_blank", rel: "noopener noreferrer" }, `${p.repo} #${p.number}`) : `${p.repo} #${p.number}`,
-        " ", base ? el("a", { class: "small", href: `${base}/checks`, target: "_blank", rel: "noopener noreferrer" }, "CI") : null,
-        " ", (p.issues || []).map((i) => el("span", { class: "badge", style: "margin-left:4px" }, `iss-${String(i).padStart(5, "0")}`))),
-      el("span", { class: "end" },
-        rs.length ? el("button", { class: "more", type: "button", on: { click: () => usageDetail(`${p.repo} #${p.number} の利用（直近7日）`, rs, "リポジトリ名の末尾と Issue 番号が一致した利用の小計です。7日より前の利用は含みません。") } }, `${tok(sumTok(rs))} ・ $E ${moneyText(money(rs, "e"))}`) : el("span", { class: "small muted" }, "紐づく利用なし"),
-        el("div", { class: "small muted" }, when(p.merged))));
-  });
-  fill(card, head, prs.length ? el("ul", { class: "rows" }, items) : el("p", { class: "empty" }, "直近のマージ済みPRはありません。"),
-    d.failed && d.failed.length ? el("p", { class: "small muted", style: "margin:0" }, `取得できなかったリポジトリ：${d.failed.join("、")}（対象外）`) : null);
+  const repos = new Set(prs.map((p) => p.repo)).size;
+  // On the card: the count, the repositories among these PRs and the latest three. Everything else is in the sheet.
+  fill(card, cardHead(`${prs.length}件`, `${repos}リポジトリ`),
+    prs.length ? el("ul", { class: "lines" }, prs.slice(0, 3).map((p) => prLine(p, rows, true))) : el("p", { class: "empty" }, "直近のマージ済みPRはありません。"),
+    prs.length || failed.length ? el("div", { class: "acts" },
+      more(`全${prs.length}件`, prDetail),
+      failed.length ? el("span", { class: "badge", "data-tone": "warn", title: `取得できなかったリポジトリ：${failed.join("、")}（対象外）` }, "一部欠測") : null,
+      !data.c ? el("span", { class: "badge", title: "利用量を取得できていないため、費用を紐づけられません" }, "費用 未取得") : null) : null);
+}
+function prDetail() {
+  const d = data.d || {};
+  const prs = Array.isArray(d.prs) ? d.prs : [];
+  const failed = Array.isArray(d.failed) ? d.failed : [];
+  const rows = rowsOf();
+  openSheet(`直近のマージ済みPR（全${prs.length}件）`,
+    el("dl", { class: "kv" },
+      el("dt", null, "PR のあるリポジトリ"), el("dd", null, `${new Set(prs.map((p) => p.repo)).size}`),
+      el("dt", null, "取得の対象"), el("dd", null, `${n(d.repositories)}リポジトリ`),
+      el("dt", null, "観測"), el("dd", null, isNum(data.d_at) ? `${when(data.d_at)}（${ago(data.d_at)}）` : "未取得"),
+      failed.length ? [el("dt", null, "取得できなかったリポジトリ"), el("dd", null, `${failed.join("、")}（対象外）`)] : null,
+      !data.c ? [el("dt", null, "費用"), el("dd", null, "利用量を取得できていないため、紐づけられません")] : null),
+    el("p", { class: "small muted", style: "margin:0" }, PR_NOTE),
+    prs.length ? el("ul", { class: "lines" }, prs.map((p) => prLine(p, rows, false))) : el("p", { class: "empty" }, "直近のマージ済みPRはありません。"));
 }
 
 // ---------- streams A–D and trial ----------
-function renderStreams() {
+const STREAM_STATE = { ok: ["正常", "✓"], warn: ["遅延", "!"], danger: ["要確認", "✕"], none: ["未取得", "—"] };
+function streamDefs() {
   const last = live[live.length - 1];
-  const defs = [
+  return [
     ["A", "ホスト計測", 1, last ? last.t : null, null],
     ["B", "稼働・外部の枠", 60, data.b_at, data.b === null ? "直近の取得に失敗" : null],
     ["C", "トークン利用量", 300, data.c_at, data.c === null ? "直近の取得に失敗" : data.c && data.c.errors && data.c.errors.length ? `欠落：${data.c.errors.join("、")}` : null],
     ["D", "本人待ち・PR", 600, data.d_at, data.d === null ? "直近の取得に失敗" : null],
-  ];
-  const cards = defs.map(([id, label, every, at, err]) => {
+  ].map(([id, label, every, at, err]) => {
     const age = isNum(at) ? now() - at : null;
-    const tone = err ? "danger" : age == null ? null : age > Math.max(10, every * 2.5) ? "warn" : "ok";
-    return el("article", { class: "card" },
-      cardHead(`${id}　${label}`, every === 1 ? "1秒ごと" : `${every / 60}分ごと`),
-      el("div", null, el("span", { class: "badge", "data-tone": tone }, tone === "ok" ? "正常" : tone === "warn" ? "遅延" : tone === "danger" ? "要確認" : "未取得")),
-      el("dl", { class: "kv" }, el("dt", null, "最終成功"), el("dd", null, isNum(at) ? `${when(at)}（${ago(at)}）` : "未取得")),
-      err ? el("p", { class: "small", style: "margin:0;color:var(--ds-danger-ink)" }, err) : null);
+    const tone = err ? "danger" : age == null ? "none" : age > Math.max(10, every * 2.5) ? "warn" : "ok";
+    return { id, label, every, at, err, tone };
   });
+}
+// The card's load line shows CPU and RSS only; p95 joins the mark's judgment but is written out only in the sheet.
+const TRIAL = [["cpu", "CPU", 1, (v) => `${n(v, 2)}%`], ["rss", "RSS", 100, (v) => `${n(v, 0)}MiB`], ["p95", "p95", 200, null]];
+function trialTone(tr) {
+  if (!tr) return "none";
+  const v = TRIAL.map(([k, , limit]) => isNum(tr[k]) ? tr[k] <= limit : null);
+  return v.includes(false) ? "danger" : v.every((x) => x === null) ? "none" : "ok";
+}
+// One card: one line per source (name, mark, last success) and one short line for the monitor's own load. Intervals, targets and samples are in the sheet.
+function renderStreams() {
+  const tr = data.trial;
+  const mark = (tone) => el("span", { class: "mark", "data-tone": tone === "none" ? null : tone, title: STREAM_STATE[tone][0] }, STREAM_STATE[tone][1]);
+  const lines = streamDefs().map((s) => el("li", { class: "line" },
+    mark(s.tone), el("span", { class: "grow" }, `${s.id}　${s.label}`),
+    el("span", { class: "line__end" }, s.tone === "ok" || s.tone === "none" ? null : el("span", { class: "small", style: s.tone === "danger" ? "color:var(--ds-danger-ink)" : null }, STREAM_STATE[s.tone][0]),
+      el("span", { class: "at" }, isNum(s.at) ? when(s.at) : "未取得"))));
+  const tt = trialTone(tr);
+  lines.push(el("li", { class: "line" }, mark(tt), el("span", { class: "grow" }, "計測器の負荷"),
+    el("span", { class: "line__end" }, el("span", { class: "at" }, tr ? TRIAL.filter((x) => x[3]).map(([k, label, , f]) => `${label} ${isNum(tr[k]) ? f(tr[k]) : "—"}`).join(" ・ ") : "未測定"))));
+  fill($("streams"), el("ul", { class: "lines" }, lines), more("詳細", streamsDetail));
+}
+function streamsDetail() {
   const tr = data.trial;
   const judge = (v, limit) => isNum(v) ? (v <= limit ? "ok" : "danger") : null;
-  cards.push(el("article", { class: "card" }, cardHead("計測器の負荷", "直近24時間"),
-    tr ? el("dl", { class: "kv kv--stack" },
+  openSheet("取得の状態",
+    el("div", null, el("h4", null, "取得元"), el("dl", { class: "kv" }, streamDefs().map((s) => [
+      el("dt", null, `${s.id}　${s.label}`),
+      el("dd", null, el("span", { class: "badge", "data-tone": s.tone === "none" ? null : s.tone }, STREAM_STATE[s.tone][0]),
+        ` ${s.every === 1 ? "1秒ごと" : `${s.every / 60}分ごと`}・最終成功 ${isNum(s.at) ? `${when(s.at)}（${ago(s.at)}）` : "未取得"}`,
+        s.err ? el("div", { class: "small", style: "color:var(--ds-danger-ink)" }, s.err) : null)]))),
+    el("div", null, el("h4", null, "計測器の負荷（直近24時間）"), tr ? el("dl", { class: "kv kv--stack" },
       el("dt", null, "CPU（1コア基準）"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.cpu, 1) }, isNum(tr.cpu) ? `${n(tr.cpu, 2)}%` : "未測定"), " 目標 ≤1%"),
       el("dt", null, "初回収集後のCPU"), el("dd", null, isNum(tr.steady_cpu) ? `${n(tr.steady_cpu, 2)}%・${dur(tr.steady_seconds)}` : "未測定"),
       el("dt", null, "RSS ピーク"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.rss, 100) }, isNum(tr.rss) ? `${n(tr.rss, 1)} MiB` : "未測定"), " 目標 ≤100MiB"),
       el("dt", null, "応答 p95"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.p95, 200) }, isNum(tr.p95) ? `${n(tr.p95, 1)} ms` : "未測定"), ` 目標 ≤200ms・${n(tr.views)}件`),
       el("dt", null, "観測"), el("dd", null, `${dur(tr.seconds)}・${n(tr.samples)}標本`)) : el("p", { class: "empty" }, "未測定です。")));
-  fill($("streams"), cards);
 }
 
 // ---------- notices ----------
