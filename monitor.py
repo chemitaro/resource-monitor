@@ -7,6 +7,7 @@ ROOT = Path(os.getenv("MONITOR_STATE", Path.home() / ".local/state/resource-moni
 DB = ROOT / "monitor.db"
 ring = collections.deque(maxlen=600)
 state = {}
+last_view = time.monotonic()
 requests = collections.deque(maxlen=10000)
 duration = {10: 604800, 300: 7776000, 86400: 31536000}
 
@@ -149,7 +150,10 @@ def serve(host):
             pass
 
         def do_GET(self):
+            global last_view
             start = time.monotonic()
+            if self.path in ("/", "/live", "/data"):
+                last_view = start
             if self.path == "/":
                 page = Path(__file__).with_name("index.html")
                 body = (
@@ -219,7 +223,7 @@ def run():
     db = connect(DB)
     jobs = [
         ("d", 600, delivery.collect),
-        ("b", 60, activity.collect),
+        ("b", 60, lambda: activity.collect(visible=time.monotonic() - last_view < 65)),
         ("sensor", 10, sensors.slow),
         ("c", 300, usage.collect),
     ]

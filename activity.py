@@ -1,5 +1,6 @@
 """Read-only observations of open turns, slots and relay envelopes."""
 
+from collections import Counter
 import json, sqlite3, subprocess, shutil, time
 import events, attribution
 from usage import HOME, ORCA, project
@@ -26,18 +27,62 @@ def relay_projects():
         db.close()
 
 
-def agents(now):
+def activity_statuses(page):
+    """Keep Activity rows separate from the session DB's recent turn details."""
+    statuses = {}
+    missing = 0
+    unlisted = set()
+    partial = bool(page["truncated"] or page["hostScope"]["omittedHostIds"])
+    for tree in page["worktrees"]:
+        for agent in tree["agents"]:
+            activity = agent.get("activity") or {}
+            key = agent.get("orcaSessionId") or agent.get("paneKey")
+            if activity.get("listed") is False:
+                if key:
+                    unlisted.add(key)
+                continue
+            if not key or activity.get("listed") is not True:
+                missing += 1
+                continue
+            status = activity.get("status")
+            if not isinstance(status, str) or not status:
+                status = None
+            if key in statuses and statuses[key] != status:
+                statuses[key] = None
+            else:
+                statuses[key] = status
+    missing += sum(v is None for v in statuses.values())
+    counts = Counter(v for v in statuses.values() if v is not None)
+    lookup = {key: dict(status=status, listed=True) for key, status in statuses.items()}
+    for key in unlisted:
+        lookup.setdefault(key, dict(status=None, listed=False))
+    return dict(counts=dict(counts), missing=missing, partial=partial), lookup
+
+
+def read_activity():
+    raw = subprocess.check_output(
+        ["orca", "worktree", "ps", "--limit", "2000", "--json"],
+        stderr=subprocess.DEVNULL,
+        timeout=8,
+    )
+    page = json.loads(raw)
+    if not page["ok"]:
+        raise ValueError("Orca Activity unavailable")
+    return activity_statuses(page["result"])
+
+
+def agents(now, statuses):
     db = sqlite3.connect(
         (ORCA / "agent-session-domain.db").as_uri() + "?mode=ro", uri=True, timeout=2
     )
-    rows = db.execute("""select json_extract(record_json,'$.provider'),
+    rows = db.execute("""select session_id,json_extract(record_json,'$.provider'),
         json_extract(record_json,'$.location.workspaceId'),json_extract(record_json,'$.lastTurn.at'),
         json_extract(record_json,'$.providerHandleChain'),max(last_activity_at)
         from agent_session_records left join journal_provider_activity using(session_id)
         where json_extract(record_json,'$.lastTurn.state')='open' group by session_id""").fetchall()
     db.close()
     live = []
-    for vendor, location, started, chain, last in rows:
+    for session, vendor, location, started, chain, last in rows:
         if not last or not started or last < started or now - last / 1000 > 120:
             continue
         ids = []
@@ -52,16 +97,17 @@ def agents(now):
                 ids.append(sid)
         live.append(
             dict(
+                **statuses.get(session, {"status": None}),
                 vendor=vendor,
                 project=project((location or "").split("::")[-1]),
                 ids=ids,
                 started=started // 1000,
             )
         )
-    return live, len(rows) - len(live)
+    return live
 
 
-def collect():
+def collect(visible=True):
     now = int(time.time())
     result = dict(
         at=now,
@@ -74,7 +120,18 @@ def collect():
         disk=round(shutil.disk_usage(HOME).free / 2**30, 1),
     )
     try:
-        result["agents"], result["unconfirmed"] = agents(now)
+        result["orca"], statuses = read_activity() if visible else (None, {})
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        KeyError,
+        ValueError,
+        TypeError,
+        AttributeError,
+    ):
+        result["orca"], statuses = None, {}
+    try:
+        result["agents"] = agents(now, statuses)
     except (sqlite3.Error, ValueError, OSError):
         pass
     root = HOME / ".gemini-web-cli"

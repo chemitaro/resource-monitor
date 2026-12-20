@@ -71,7 +71,7 @@ setTimeout(() => {
   const polys = (n) => n.tag === "polyline" ? [n.attrs.points] : n.kids.flatMap(polys);
   const text = (id) => ids[id].textContent;
   const open = (id) => { const b = ids[id].kids.find((k) => k.tag === "button" && k.on.click); if (!b) return ""; b.on.click(); return text("sheet-body"); };
-  console.log(JSON.stringify({ gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), agents: text("card-agents"),
+  console.log(JSON.stringify({ gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), agents: text("card-agents"), orca: text("card-orca"),
     burnLines: polys(ids["card-burn"]).length, burnPoly: polys(ids["card-burn"]), gemPoly: polys(ids["card-gemini"]),
     burnDots: (function f(n) { return (n.tag === "circle" && n.attrs.class === "dot" ? [n.attrs.cx] : []).concat(n.kids.flatMap(f)); })(ids["card-burn"]),
     geminiSheet: open("card-gemini"), burnSheet: open("card-burn") }));
@@ -180,6 +180,49 @@ class SyntheticData(unittest.TestCase):
         self.assertGreater(xy[-1][0], float(r["burnDots"][0]))
         self.assertAlmostEqual(xy[-2][0], float(r["burnDots"][0]), places=0)
         self.assertIn("最大24時間", r["burnSheet"])
+
+    def test_orca_statuses_are_listed_verbatim(self):
+        counts = {"working": 2, "monitoring": 1, "done": 196, "failed": 1, "zz-new-state": 0}
+        r = render(self.base(orca={"counts": counts, "partial": False, "missing": 0}))
+        for k, v in counts.items():
+            self.assertIn(f"{k}{v}件", r["orca"])
+        self.assertNotIn("一部取得", r["orca"])
+        self.assertNotIn("状態欠測", r["orca"])
+        for own in ("稼働", "確認不能", "合計 ", "作業中", "完了"):
+            self.assertNotIn(own, r["orca"])
+        # Order follows the source, not a local classification.
+        pos = [r["orca"].index(f"{k}{v}件") for k, v in counts.items()]
+        self.assertEqual(pos, sorted(pos))
+
+    def test_orca_missing_partial_and_unlisted(self):
+        self.assertIn("欠測", render(self.base(orca=None))["orca"])
+        self.assertIn("欠測", render(self.base())["orca"])
+        r = render(self.base(orca={"counts": {"working": 1}, "partial": True, "missing": 3}))
+        self.assertIn("一部取得", r["orca"])
+        self.assertIn("状態欠測 3件", r["orca"])
+        self.assertIn("対象外", render(self.base(orca={"counts": {}, "listed": False}))["orca"])
+
+    def test_agent_rows_show_status_verbatim_and_keep_project_and_tokens(self):
+        t = time.time()
+        agents = [
+            {"vendor": "anthropic", "project": "alpha", "ids": ["s1"], "started": t - 600, "status": "monitoring"},
+            {"vendor": "openai", "project": "beta", "ids": [], "started": t - 60, "status": None},
+            {"vendor": "openai", "project": "gamma", "ids": [], "started": t - 60, "status": "done", "listed": False},
+        ]
+        d = self.base(agents=agents, unconfirmed=1)
+        d["c"]["rows"] = [{"sid": "s1", "t": t - 60, "project": "alpha", "vendor": "anthropic", "role": "-", "issue": "-",
+                           "tokens": 1500, "e": 0.5, "a": 0.1}]
+        r = render(d)
+        a = r["agents"]
+        self.assertIn("直近120秒", a)
+        self.assertIn("open", a)
+        self.assertIn("alpha monitoring", a)
+        self.assertIn("beta 状態欠測", a)
+        self.assertIn("gamma 対象外", a)
+        self.assertNotIn("稼働中", a)
+        self.assertIn("1,500 トークン", a)
+        self.assertNotIn("利用記録と未照合", a.split("beta")[0])
+        self.assertNotIn("done", a)
 
 
 if __name__ == "__main__":

@@ -121,6 +121,9 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), en
 .badge { display: inline-flex; align-items: center; gap: .35em; padding: .08em .55em; border-radius: 4px; border: 1px solid var(--tone-line, var(--ds-border)); background: var(--tone-bg, var(--ds-surface-2)); color: var(--tone-ink, var(--ds-text-2)); font-size: 12px; font-weight: 700; line-height: 1.6; white-space: nowrap; }
 .badge::before { content: ""; display: var(--mark, none); width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
 .badge[data-tone] { --mark: inline-block; }
+.statuses { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.statuses li { display: flex; flex-direction: column; min-width: 96px; padding: 8px 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius); background: var(--ds-surface-2); }
+.statuses .status-name { font-size: 12px; font-weight: 650; color: var(--ds-text-2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .empty { margin: 0; padding: 14px 0; color: var(--ds-muted); font-size: 13px; }
 .big { font-size: 30px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .big small { font-size: 13px; font-weight: 600; color: var(--ds-muted); margin-left: 4px; }
@@ -236,8 +239,12 @@ footer { max-width: 1320px; margin: 0 auto; padding: 0 var(--ds-gutter) 32px; co
     <h2 id="h-host">ホスト全体 <span class="sub">1秒ごと・直近60秒。項目を押すと1時間〜30日の推移</span></h2>
     <div class="tiles" id="tiles"></div>
   </section>
+  <section class="band" aria-labelledby="h-orca">
+    <h2 id="h-orca">Orca Activity の状態別の件数 <span class="sub">Orca の activity.status をそのまま表示</span></h2>
+    <article class="card" id="card-orca"></article>
+  </section>
   <section class="band" aria-labelledby="h-agents">
-    <h2 id="h-agents">稼働中のエージェント</h2>
+    <h2 id="h-agents">直近120秒に活動した open のターン <span class="sub">明細。Orca の状態別の件数とは別の観測</span></h2>
     <article class="card" id="card-agents"></article>
   </section>
   <section class="band" aria-labelledby="h-use">
@@ -891,12 +898,37 @@ async function historyDetail(key, hours = 24) {
       el("dt", null, "観測した時間"), el("dd", null, `${dur(seconds)} / ${dur(hours * 3600)}（${pct(100 * seconds / (hours * 3600))}）`)));
 }
 
-// ---------- running agents ----------
+// ---------- Orca Activity statuses (verbatim activity.status; no own states, totals or grouping) ----------
+function renderOrca() {
+  const card = $("card-orca"), b = data.b;
+  const head = cardHead("Orca Activity の一覧", b ? `観測 ${ago(data.b_at)}` : null);
+  if (!b) return fill(card, head, el("p", { class: "empty" }, data.b === undefined ? "収集を待っています（1分ごと）。" : "取得に失敗しました。"));
+  const o = b.orca;
+  const counts = o && typeof o.counts === "object" && o.counts !== null && !Array.isArray(o.counts) ? Object.entries(o.counts).filter(([, v]) => isNum(v)) : null;
+  if (o && o.listed === false) return fill(card, head, el("p", { class: "empty" }, "Orca Activity の一覧の対象外です。"));
+  if (!counts) return fill(card, head, el("p", { class: "empty" }, "Orca Activity の状態：欠測（未取得）。"));
+  const notes = [
+    o.partial === true ? el("span", { class: "badge", "data-tone": "warn" }, "一部取得") : null,
+    isNum(o.missing) && o.missing > 0 ? el("span", { class: "badge", "data-tone": "warn" }, `状態欠測 ${n(o.missing)}件`) : null,
+  ].filter(Boolean);
+  fill(card, head,
+    notes.length ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, notes) : null,
+    counts.length ? el("ul", { class: "statuses" }, counts.map(([k, v]) => el("li", { "data-status": k },
+      el("span", { class: "status-name" }, k), el("span", { class: "big" }, n(v), el("small", null, "件"))))) : el("p", { class: "empty" }, "一覧に載っている activity はありません。"),
+    el("p", { class: "small muted", style: "margin:0" }, "Orca Activity の一覧に載る activity.status ごとの件数です。状態名は Orca のままで、合計や分類はしていません。一覧に載らない（listed=false）activity は対象外で数えません。"));
+}
+
+// ---------- open turns active in the last 120 seconds ----------
+function agentStatus(a) {
+  if (a.listed === false) return el("span", { class: "badge" }, "対象外");
+  if (a.status == null) return el("span", { class: "badge", "data-tone": "warn" }, "状態欠測");
+  return el("span", { class: "badge", "data-status": String(a.status) }, String(a.status));
+}
 function renderAgents() {
   const card = $("card-agents"), b = data.b;
-  const head = cardHead("稼働中", b ? `観測 ${ago(data.b_at)}` : null);
+  const head = cardHead("直近120秒の活動（open のターン）", b ? `観測 ${ago(data.b_at)}` : null);
   if (!b) return fill(card, head, el("p", { class: "empty" }, data.b === undefined ? "収集を待っています（1分ごと）。" : "取得に失敗しました。"));
-  if (!Array.isArray(b.agents)) return fill(card, head, el("p", { class: "empty" }, "稼働状況を確認できません（欠測）。"));
+  if (!Array.isArray(b.agents)) return fill(card, head, el("p", { class: "empty" }, "直近120秒の活動を確認できません（欠測）。"));
   const bySid = groupBy(rowsOf(), (r) => r.sid);
   const items = b.agents.map((a) => {
     const ids = Array.isArray(a.ids) ? a.ids : [];
@@ -910,19 +942,19 @@ function renderAgents() {
   const allRows = rowsOf();
   fill(card, head,
     el("div", { class: "grid", style: "--min: 200px; gap: 10px" },
-      el("div", null, el("div", { class: "small muted" }, "稼働中"), el("div", { class: "big" }, n(b.agents.length), el("small", null, "体"), b.unconfirmed ? el("small", null, ` ・ 確認不能 ${b.unconfirmed}`) : null)),
-      el("div", null, el("div", { class: "small muted" }, "稼働中の小計（開始の時間帯から）"), el("div", { class: "num", style: "font-weight:700;font-size:16px" }, `${tok(sumTok(runRows))} トークン`), el("div", { class: "small" }, `$E ${moneyText(money(runRows, "e"))} ・ $A ${moneyText(money(runRows, "a"))}`)),
+      el("div", null, el("div", { class: "small muted" }, "直近120秒に活動した open のターン"), el("div", { class: "big" }, n(b.agents.length), el("small", null, "件"), b.unconfirmed ? el("small", null, ` ・ open で120秒以上活動なし ${b.unconfirmed}`) : null)),
+      el("div", null, el("div", { class: "small muted" }, "この明細の小計（開始の時間帯から）"), el("div", { class: "num", style: "font-weight:700;font-size:16px" }, `${tok(sumTok(runRows))} トークン`), el("div", { class: "small" }, `$E ${moneyText(money(runRows, "e"))} ・ $A ${moneyText(money(runRows, "a"))}`)),
       el("div", null, el("div", { class: "small muted" }, "期間の総額（直近7日・全体）"), el("div", { class: "num", style: "font-weight:700;font-size:16px" }, `${tok(sumTok(allRows))} トークン`), el("div", { class: "small" }, `$E ${moneyText(money(allRows, "e"))} ・ $A ${moneyText(money(allRows, "a"))}`))),
     items.length ? el("ul", { class: "rows" }, items.map(({ a, recent, lastRow, all }) => {
       const v = vendorOf(a.vendor);
       return el("li", null,
         el("span", { class: "sw", vars: { "--c": v.c } }),
-        el("span", { class: "grow" }, el("b", null, a.project || "unknown"), " ",
+        el("span", { class: "grow" }, el("b", null, a.project || "unknown"), " ", agentStatus(a), " ",
           el("span", { class: "muted" }, [v.tool || v.name, lastRow ? roleName(lastRow.role) : null, lastRow && lastRow.issue !== "-" ? lastRow.issue : null].filter(Boolean).join(" / ")),
           " ", el("span", { class: "small muted" }, isNum(a.started) ? `${dur(now() - a.started)}経過` : "")),
         el("span", { class: "end" }, all.length ? `${tok(sumTok(recent))} ・ $E ${moneyText(money(recent, "e"))}` : el("span", { class: "muted small" }, "利用記録と未照合")),
-        all.length ? more("詳細", () => usageDetail(`${a.project || "unknown"} のセッション`, all, "このセッションの直近7日の利用です（稼働開始前を含みます）。")) : null);
-    })) : el("p", { class: "empty" }, "いま稼働中のエージェントはありません。"));
+        all.length ? more("詳細", () => usageDetail(`${a.project || "unknown"} のセッション`, all, "このセッションの直近7日の利用です（ターンの開始前を含みます）。")) : null);
+    })) : el("p", { class: "empty" }, "直近120秒に活動した open のターンはありません。"));
 }
 
 // ---------- pies ----------
@@ -1053,7 +1085,7 @@ function renderNotices() {
 }
 
 function renderData() {
-  const parts = [renderBurn, renderSpeed, renderGemini, renderDot, renderHuman, renderAgents, renderPies, renderPR, renderStreams, renderNotices];
+  const parts = [renderBurn, renderSpeed, renderGemini, renderDot, renderHuman, renderOrca, renderAgents, renderPies, renderPR, renderStreams, renderNotices];
   for (const f of parts) { try { f(); } catch (err) { console.error(f.name, err); } }
   const c = data.c;
   $("week-sub").textContent = c && isNum(data.c_at) ? `観測 ${ago(data.c_at)}` : "";
