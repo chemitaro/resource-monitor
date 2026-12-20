@@ -1313,11 +1313,12 @@ function streamDefs() {
   });
 }
 // The card's load line shows CPU and RSS only; p95 joins the mark's judgment but is written out only in the sheet.
-const TRIAL = [["cpu", "CPU", 1, (v) => `${n(v, 2)}%`], ["rss", "RSS", 100, (v) => `${n(v, 0)}MiB`], ["p95", "p95", 200, null]];
+// CPU is judged on steady_cpu (the first collection excluded), never on the cumulative cpu, which only the sheet shows.
+const TRIAL = [["steady_cpu", "CPU", 1, (v) => `${n(v, 2)}%`], ["rss", "RSS", 100, (v) => `${n(v, 0)}MiB`], ["p95", "p95", 200, null]];
 function trialTone(tr) {
   if (!tr) return "none";
   const v = TRIAL.map(([k, , limit]) => isNum(tr[k]) ? tr[k] <= limit : null);
-  return v.includes(false) ? "danger" : v.every((x) => x === null) ? "none" : "ok";
+  return v.includes(false) ? "danger" : v[0] === null ? "none" : "ok";  // no steady CPU yet is never "ok"
 }
 // One card: one line per source (name, mark, last success) and one short line for the monitor's own load. Intervals, targets and samples are in the sheet.
 function renderStreams() {
@@ -1342,8 +1343,8 @@ function streamsDetail() {
         ` ${s.every === 1 ? "1秒ごと" : `${s.every / 60}分ごと`}・最終成功 ${isNum(s.at) ? `${when(s.at)}（${ago(s.at)}）` : "未取得"}`,
         s.err ? el("div", { class: "small", style: "color:var(--ds-danger-ink)" }, s.err) : null)]))),
     el("div", null, el("h4", null, "計測器の負荷（直近24時間）"), tr ? el("dl", { class: "kv kv--stack" },
-      el("dt", null, "CPU（1コア基準）"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.cpu, 1) }, isNum(tr.cpu) ? `${n(tr.cpu, 2)}%` : "未測定"), " 目標 ≤1%"),
-      el("dt", null, "初回収集後のCPU"), el("dd", null, isNum(tr.steady_cpu) ? `${n(tr.steady_cpu, 2)}%・${dur(tr.steady_seconds)}` : "未測定"),
+      el("dt", null, "CPU（1コア基準・初回収集を除く）"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.steady_cpu, 1) }, isNum(tr.steady_cpu) ? `${n(tr.steady_cpu, 2)}%` : "未測定"), isNum(tr.steady_cpu) ? `・${dur(tr.steady_seconds)}` : null, " 目標 ≤1%"),
+      el("dt", null, "累計CPU（初回収集を含む）"), el("dd", null, isNum(tr.cpu) ? `${n(tr.cpu, 2)}%` : "未測定"),
       el("dt", null, "RSS ピーク"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.rss, 100) }, isNum(tr.rss) ? `${n(tr.rss, 1)} MiB` : "未測定"), " 目標 ≤100MiB"),
       el("dt", null, "応答 p95"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.p95, 200) }, isNum(tr.p95) ? `${n(tr.p95, 1)} ms` : "未測定"), ` 目標 ≤200ms・${n(tr.views)}件`),
       el("dt", null, "観測"), el("dd", null, `${dur(tr.seconds)}・${n(tr.samples)}標本`)) : el("p", { class: "empty" }, "未測定です。")));

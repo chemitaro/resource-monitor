@@ -597,7 +597,7 @@ class SyntheticData(unittest.TestCase):
     def test_streams_are_one_card_with_a_line_per_source_and_one_for_load(self):
         t = time.time()
         d = self.base()
-        d.update(d_at=t - 3 * 3600, d={"prs": []}, trial={"cpu": 0.4, "rss": 150.0, "p95": 12.0, "views": 9, "seconds": 3600, "samples": 60})
+        d.update(d_at=t - 3 * 3600, d={"prs": []}, trial={"cpu": 0.4, "steady_cpu": 0.4, "rss": 150.0, "p95": 12.0, "views": 9, "seconds": 3600, "samples": 60})
         d["c"] = None
         d["c_at"] = t - 900
         r = render(d)
@@ -611,7 +611,7 @@ class SyntheticData(unittest.TestCase):
         self.assertNotIn("正常", lines[1]["text"])
         self.assertEqual(lines[4]["text"], "✕計測器の負荷CPU 0.40% ・ RSS 150MiB")  # p95 only in the sheet
         self.assertFalse(any("p95" in x for x in lines[4]["titles"]))
-        d["trial"] = {"cpu": 0.4, "rss": 50.0, "p95": 900.0}
+        d["trial"] = {"cpu": 0.4, "steady_cpu": 0.4, "rss": 50.0, "p95": 900.0}
         self.assertEqual([x["tone"] for x in render(d)["streamsLines"]][-1], "danger")
         for gone in ("分ごと", "目標", "標本", "直近の取得に失敗", "p95"):
             self.assertNotIn(gone, r["streams"])
@@ -627,6 +627,25 @@ class SyntheticData(unittest.TestCase):
         d = self.base(); d["trial"] = {"cpu": None, "rss": None, "p95": None}
         load = render(d)["streamsLines"][-1]
         self.assertEqual((load["tone"], load["text"]), (None, "—計測器の負荷CPU — ・ RSS —"))
+
+    def test_streams_load_judges_cpu_on_the_steady_value_only(self):
+        d = self.base()
+        d["trial"] = {"cpu": 1.41, "steady_cpu": 0.96, "steady_seconds": 3600, "rss": 50.0, "p95": 12.0}
+        r = render(d)
+        load = r["streamsLines"][-1]
+        self.assertEqual((load["tone"], load["text"]), ("ok", "✓計測器の負荷CPU 0.96% ・ RSS 50MiB"))
+        self.assertNotIn("1.41", r["streams"])
+        self.assertIn("1.41%", r["streamsSheet"])  # the cumulative value stays in the sheet as a number
+        d["trial"] = {"cpu": 0.96, "steady_cpu": 1.41, "rss": 50.0, "p95": 12.0}
+        load = render(d)["streamsLines"][-1]
+        self.assertEqual((load["tone"], load["text"]), ("danger", "✕計測器の負荷CPU 1.41% ・ RSS 50MiB"))
+        d["trial"] = {"cpu": 1.41, "steady_cpu": None, "rss": 50.0, "p95": 12.0}
+        r = render(d)
+        load = r["streamsLines"][-1]
+        self.assertEqual((load["tone"], load["text"]), (None, "—計測器の負荷CPU — ・ RSS 50MiB"))  # no fallback to the cumulative value
+        self.assertIn("1.41%", r["streamsSheet"])
+        d["trial"] = {"cpu": 0.5, "rss": 150.0, "p95": 12.0}
+        self.assertEqual(render(d)["streamsLines"][-1]["tone"], "danger")
 
 if __name__ == "__main__":
     unittest.main()
