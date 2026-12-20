@@ -64,6 +64,18 @@ def encode(state, row, t, db):
         unknown_share=round(unknown / total, 4) if total else None,
         missing_share=missing,
     )
+    if (g := b.get("gemini")) is not None:
+        result["gemini_24h"] = {k: g.get(k) for k in ("peak", "limit_seconds")}
+        result["gemini_7d"] = {
+            k: g.get(k)
+            for k in ("requests", "attempts", "sent", "not_sent", "unknown", "human")
+        }
+        result["gemini_partial"] = g.get("partial")
+    if (relay := b.get("relay")) is not None:
+        result["dot_log"] = {
+            k: relay.get(k)
+            for k in ("requests", "completed", "open", "week", "partial")
+        }
     n = min(6, len(top))
     p = min(6, len(prs))
     while True:

@@ -86,3 +86,25 @@ class Events(unittest.TestCase):
             [(2, "acquired", "a"), (3, "acquired", "b")], 10, 2, [(0, 3), (7, 2)]
         )
         self.assertEqual((g["busy"], g["limit_seconds"]), (2, 3))
+
+    def test_summary_events(self):
+        import monitor, summary, json
+
+        b = dict(
+            busy=1,
+            capacity=3,
+            running=1,
+            completed=2,
+            gemini=dict(
+                peak=3, limit_seconds=26.5, attempts=5, sent=4, intervals=[[0, 1]]
+            ),
+            relay=dict(requests=3, completed=2, week=False, products=[]),
+        )
+        raw = summary.encode(dict(b=b), {}, 50, monitor.connect(":memory:"))
+        data = json.loads(raw)
+        self.assertEqual(data["gemini_24h"], dict(peak=3, limit_seconds=26.5))
+        self.assertEqual(data["gemini_7d"]["sent"], 4)
+        self.assertEqual(data["dot_log"]["requests"], 3)
+        self.assertFalse(data["dot_log"]["week"])
+        self.assertNotIn(b"intervals", raw)
+        self.assertLessEqual(len(raw), 2048)
