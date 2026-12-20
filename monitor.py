@@ -192,12 +192,16 @@ def worker(key, interval, fn):
 
 
 def run():
-    import sensors, summary, usage
+    import sensors, summary, usage, activity
 
     os.umask(0o077)
     ROOT.mkdir(parents=True, exist_ok=True)
     db = connect(DB)
-    jobs = [("sensor", 10, sensors.slow), ("c", 180, usage.collect)]
+    jobs = [
+        ("b", 60, activity.collect),
+        ("sensor", 10, sensors.slow),
+        ("c", 300, usage.collect),
+    ]
     for args in jobs:
         threading.Thread(target=worker, args=args, daemon=True).start()
     addresses = ["127.0.0.1"]
@@ -222,7 +226,7 @@ def run():
         if not ring or t - ring[-1]["t"] > 2:
             load = None
         b = state.get("b") or {}
-        valid = b.get("agents") != None and 0 <= t - state.get("b_at", 0) < 30
+        valid = b.get("agents") != None and 0 <= t - state.get("b_at", 0) < 60
         pressure = sensors.pressure()
         slow = state.get("sensor") if t - state.get("sensor_at", 0) < 15 else None
         ring.append(
