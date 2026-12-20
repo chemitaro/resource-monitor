@@ -1,10 +1,10 @@
 """Read only usage events. Cursors and events commit together per file."""
 
-import json, re, time, sqlite3, hashlib
+import os, json, re, time, sqlite3, hashlib
 from datetime import datetime
 from pathlib import Path
 from monitor import DB
-from plans import detect, prices, resolve
+from plans import cached_label, prices, resolve
 
 HOME = Path.home()
 ORCA = HOME / "Library/Application Support/orca"
@@ -107,6 +107,7 @@ def init(db):
     create table if not exists cursor(id text primary key,pos integer,ctx text);
     create table if not exists events(id text primary key,t integer,vendor text,sid text,project text,role text,issue text,model text,tokens integer,cache integer,a real,normal integer,short integer,long integer,output integer);
     create index if not exists by_time on events(t);
+    create index if not exists by_contract_time on events(vendor,t);
     """)
 
 
@@ -271,6 +272,23 @@ def ingest(db, path, vendor, contract=None):
         )
 
 
+def recent(folder, cutoff):
+    # DirEntry avoids constructing Paths for old files and does not follow links.
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    yield from recent(entry.path, cutoff)
+                elif entry.name.endswith(".jsonl") and entry.is_file(
+                    follow_symlinks=False
+                ):
+                    stat = entry.stat(follow_symlinks=False)
+                    if stat.st_mtime >= cutoff:
+                        yield Path(entry.path)
+            except FileNotFoundError:
+                continue
+
+
 def collect():
     now = int(time.time())
     db = sqlite3.connect(DB, timeout=20)
@@ -297,16 +315,24 @@ def collect():
             contracts[contract] = vendor
             folder = Path(fee.get("root", HOME / base)).expanduser()
             labels[contract] = (
-                detect(vendor, folder)
+                cached_label(vendor, folder, now)
                 if fee.get("account", "default") == "default"
                 else None
             )
             if not folder.is_dir():
                 errors.append(contract)
                 continue
-            for path in folder.glob(pattern):
+            files = (
+                folder.glob(pattern)
+                if vendor == "antigravity"
+                else recent(folder, now - 2 * WEEK)
+            )
+            for path in files:
                 try:
-                    if path.stat().st_mtime >= now - 2 * WEEK:
+                    if (
+                        vendor != "antigravity"
+                        or path.stat().st_mtime >= now - 2 * WEEK
+                    ):
                         ingest(db, path, vendor, contract)
                 except OSError:
                     if contract not in errors:

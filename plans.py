@@ -95,3 +95,13 @@ def resolve(vendor, plan, config, offers):
         offers and fallback and fallback not in offers
     )
     return plan, offers[0] if unique else fallback, mismatch
+
+
+_labels = {}
+
+
+def cached_label(provider, folder, now, read=detect):
+    key = (provider, folder)
+    if key not in _labels or not 0 <= now - _labels[key][0] < 3600:
+        _labels[key] = (now, read(provider, folder))
+    return _labels[key][1]

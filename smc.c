@@ -45,3 +45,19 @@ void sensors(float *temp,float *power) {
     }
     IOServiceClose(port);
 }
+
+#include <CoreFoundation/CoreFoundation.h>
+int gpu_usage(void) {
+    io_service_t svc=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("AGXAccelerator"));
+    if(!svc)return -1;
+    CFTypeRef stats=IORegistryEntryCreateCFProperty(svc, CFSTR("PerformanceStatistics"),kCFAllocatorDefault,0);
+    IOObjectRelease(svc);
+    int value=-1;
+    if(stats && CFGetTypeID(stats)==CFDictionaryGetTypeID()) {
+        CFTypeRef gpu=CFDictionaryGetValue(stats,CFSTR("Device Utilization %"));
+        if(gpu && CFGetTypeID(gpu)==CFNumberGetTypeID())
+            CFNumberGetValue(gpu,kCFNumberIntType,&value);
+    }
+    if(stats)CFRelease(stats);
+    return value;
+}
