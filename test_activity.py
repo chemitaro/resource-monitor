@@ -14,163 +14,164 @@ class Activity(unittest.TestCase):
         rows.append(dict(original="r", local=False, lines=["```", "Dot｜最終｜"]))
         self.assertEqual(relay_stats(rows, {})["completed"], 1)
 
-    def page(self, *trees):
-        return dict(
-            schema="orca-web.worktree-summary/v1",
-            stale=False,
-            connection=dict(state="connected"),
-            worktrees=list(trees),
-        )
+    def test_groups_and_session_cost_keys(self):
+        import activity, sqlite3, json
+        from unittest.mock import patch
 
-    def test_web_marks_are_not_activity_states(self):
-        from activity import activity_statuses
-
-        marks = [
-            "working",
-            "working",
-            "waiting",
-            "blocked",
-            "done",
-            "sleeping",
-            "unknown",
-        ]
-        rows = [
-            dict(
+        def row(i, status, group="working"):
+            return dict(
                 id=f"chat:agent-session:{i}",
-                mark=mark,
-                agentType="claude",
-                workingMode="monitoring" if i in (0, 3) else None,
-                activity=dict(status="failed"),
-                detail="private",
+                name="title",
+                group=group,
+                status=status,
+                project="alpha",
+                model="test",
+                vendor="codex",
+                since=None,
+                working=0,
+                total=0,
+                more=0,
+                team=[],
             )
-            for i, mark in enumerate(marks)
-        ]
-        page = self.page(dict(id="w", project=dict(name="alpha"), agents=rows))
-        command = dict(
-            schema="orca-web.apexes/v1",
+
+        root = row(1, "done")
+        root.update(
+            memberIds=["chat:agent-session:2", "chat:agent-session:3"],
+            working=1,
+            total=2,
+            more=1,
+            team=[dict(row(2, "monitoring"), depth=1, dim=False)],
+        )
+        page = dict(
+            schema="orca-web.monitor/v1",
+            at="2026-01-01T00:00:00Z",
             stale=False,
-            connection={"state": "connected"},
-            items=[],
-            unlinked=rows,
-        )
-        stats, lookup = activity_statuses(page, command)
-        self.assertEqual(stats["running"], 2)
-        self.assertEqual(
-            stats["counts"],
-            dict(
-                working=1,
-                monitoring=1,
-                waiting=1,
-                blocked=1,
-                unknown=1,
-            ),
-        )
-        self.assertEqual(lookup["0"]["status"], "monitoring")
-        self.assertEqual(stats["rows"][3]["status"], "blocked")
-        self.assertEqual(stats["rows"][0]["project"], "alpha")
-        self.assertNotIn("private", str(stats))
-        self.assertNotIn("chat:agent-session:", str(stats))
-        page["stale"] = True
-        with self.assertRaises(ValueError):
-            activity_statuses(page, command)
-
-    def test_order_across_worktrees(self):
-        from activity import activity_statuses
-
-        def row(i, mark="working"):
-            return dict(
-                id=str(i), mark=mark, agentType=str(i), since="2026-01-01T00:00:00Z"
-            )
-
-        def member(i, parent=None):
-            return dict(
-                kind="agent",
-                key=str(i),
-                agentId=str(i),
-                parentKey=parent,
-                model={"model": "test"},
-                title="worker",
-            )
-
-        page = self.page(
-            dict(
-                id="a",
-                agents=[row(1, "done"), row(2, "sleeping"), row(4), row(7, "unknown")],
-            ),
-            dict(
-                id="b",
-                agents=[row(3), row(5, "done"), row(6, "unknown"), row(8, "waiting")],
-            ),
-        )
-        command = dict(
-            schema="orca-web.apexes/v1",
-            stale=False,
-            connection={"state": "connected"},
             items=[
-                dict(
-                    id="1",
-                    group="working",
-                    team=[
-                        member(2),
-                        member(4, "2"),
-                        member(3),
-                        member(5),
-                        dict(kind="dispatch", status="live", key="job"),
-                        member(8, "missing"),
-                    ],
-                ),
-                dict(id="6", group="sleeping", team=[]),
-            ],
-            unlinked=[dict(id="7")],
-        )
-        stats, _ = activity_statuses(page, command)
-        self.assertEqual(
-            [(r["vendor"], r["depth"], r["dim"]) for r in stats["rows"]],
-            [
-                ("1", 0, False),
-                ("2", 1, True),
-                ("4", 2, False),
-                ("3", 1, False),
-                ("8", 0, False),
-                ("7", 0, False),
+                root,
+                row(3, "waiting", "needs_action"),
+                row(4, "blocked", "needs_action"),
+                row(5, "unknown", "unknown"),
             ],
         )
-        self.assertEqual(stats["running"], 3)
-        self.assertEqual(stats["rows"][0]["mark"], "done")
-        command["stale"] = True
-        with self.assertRaises(ValueError):
-            activity_statuses(page, command)
-        self.assertEqual(stats["rows"][2]["model"], "test")
-        self.assertTrue(stats["partial"])
-        self.assertEqual(stats["rows"][2]["since"], 1767225600)
-
-    def test_missing_command_keeps_other_streams(self):
-        import activity
-        from unittest.mock import patch
-
         with (
-            patch.object(activity, "read_activity", side_effect=FileNotFoundError),
-            patch.object(activity, "agents", return_value=[]),
-            patch.object(activity, "relay_projects", return_value={}),
             TemporaryDirectory() as folder,
-            patch.object(activity, "HOME", Path(folder)),
-            patch.object(activity.subprocess, "check_output", return_value=b""),
+            patch.object(activity, "ORCA", Path(folder)),
+            patch.object(activity, "DB", Path(folder) / "usage.db"),
         ):
-            result = activity.collect()
-            self.assertIsNone(result["orca"])
-            self.assertEqual(result["agents"], [])
+            db = sqlite3.connect(Path(folder) / "agent-session-domain.db")
+            db.execute(
+                "create table agent_session_records(session_id text primary key,record_json text)"
+            )
+            db.execute(
+                "insert into agent_session_records values(?,?)",
+                (
+                    "1",
+                    json.dumps(
+                        dict(
+                            providerHandleChain=[
+                                dict(handle={k: v})
+                                for k, v in [
+                                    ("nativeId", "x"),
+                                    ("sessionId", "x"),
+                                    ("threadId", "y"),
+                                ]
+                            ]
+                        )
+                    ),
+                ),
+            )
+            for i in ("2", "3"):
+                db.execute(
+                    "insert into agent_session_records values(?,?)",
+                    (
+                        i,
+                        json.dumps(
+                            dict(providerHandleChain=[dict(handle=dict(sessionId=i))])
+                        ),
+                    ),
+                )
+            db.commit()
+            db.close()
+            import usage
 
-    def test_when_closed_never_runs_cli(self):
+            db = sqlite3.connect(activity.DB)
+            usage.init(db)
+            for sid, t, tokens, contract in [
+                ("x", 100, 10, "first"),
+                ("y", 4000, 20, "second"),
+                ("2", 4100, 40, "first"),
+                ("3", 4001, 80, "first"),
+            ]:
+                db.execute(
+                    "insert into events values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        sid,
+                        t,
+                        contract,
+                        sid,
+                        "alpha",
+                        "implement",
+                        "iss-1",
+                        "m",
+                        tokens,
+                        2,
+                        4,
+                        tokens - 5,
+                        1,
+                        1,
+                        1,
+                    ),
+                )
+            db.commit()
+            db.close()
+            stats = activity.agent_card(
+                page, {"first": {"L": 2}, "second": {"L": 4}}, 5000
+            )
+            self.assertEqual(stats["at"], 1767225600)
+            self.assertEqual(stats["running"], 3)
+            rows = stats["rows"]
+            self.assertEqual(
+                [r["status"] for r in rows],
+                ["done", "monitoring", "waiting", "blocked", "unknown"],
+            )
+            self.assertEqual(
+                rows[0]["cost"], dict(tokens=30, e=3, normal=20, cache=8, output=2)
+            )
+            self.assertEqual(rows[0]["hour"]["tokens"], 20)
+            self.assertEqual(rows[0]["groupCost"]["tokens"], 150)
+            self.assertEqual(rows[0]["groupHour"]["tokens"], 140)
+            self.assertIsNone(rows[-1]["cost"])
+            self.assertEqual(rows[1]["cost"]["tokens"], 40)
+            self.assertIsNone(
+                activity.agent_card(page, {}, 5000)["rows"][0]["cost"]["e"]
+            )
+            self.assertFalse(rows[0]["dim"])
+            self.assertEqual(rows[1]["depth"], 1)
+            self.assertEqual(rows[1]["more"], 1)
+            self.assertNotIn("chat:agent-session:", str(stats))
+            page["items"] = []
+            self.assertEqual(activity.agent_card(page)["running"], 0)
+            page["stale"] = True
+            self.assertIsNone(activity.agent_card(page)["running"])
+
+    def test_unavailable_is_not_zero(self):
+        import activity
+        from unittest.mock import patch
+
+        with patch.object(activity, "HTTPConnection", side_effect=OSError):
+            self.assertIsNone(activity.read_activity()["running"])
+
+    def test_background_collection_never_reads_card(self):
         import activity
         from unittest.mock import patch
 
         with (
             TemporaryDirectory() as folder,
             patch.object(activity, "HOME", Path(folder)),
-            patch.object(activity, "agents", return_value=[]),
+            patch.object(activity, "agents", return_value=([], 0)),
             patch.object(activity, "relay_projects", return_value={}),
             patch.object(activity.subprocess, "check_output", return_value=b""),
             patch.object(activity, "read_activity") as read,
         ):
-            self.assertIsNone(activity.collect(visible=False)["orca"])
+            activity.collect()
             read.assert_not_called()

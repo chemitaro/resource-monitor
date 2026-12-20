@@ -1,9 +1,10 @@
 """Read-only observations of open turns, slots and relay envelopes."""
 
-from collections import Counter
+from contextlib import closing
+from monitor import DB
 from datetime import datetime
 from http.client import HTTPConnection, HTTPException
-import json, sqlite3, subprocess, shutil, time
+import hashlib, json, sqlite3, subprocess, shutil, time
 import events, attribution
 from usage import HOME, ORCA, project
 
@@ -29,170 +30,219 @@ def relay_projects():
         db.close()
 
 
-def command_order(command):
-    """Use the server's depth-first team order, even across worktrees."""
-    for apex in command["items"]:
-        yield apex["id"], None, apex, apex.get("group")
-        keys = {n["key"]: n["agentId"] for n in apex["team"] if n["kind"] == "agent"}
-        for node in apex["team"]:
-            if node["kind"] == "agent":
-                key = node["parentKey"]
-                yield (
-                    node["agentId"],
-                    apex["id"] if key is None else keys.get(key, ""),
-                    node,
-                    None,
-                )
-    for node in command["unlinked"]:
-        if node.get("kind") != "bundle":
-            yield node["id"], None, node, None
+def native_ids(chain):
+    ids = []
+    for h in json.loads(chain or "[]"):
+        handle = h.get("handle") or {}
+        sid = (
+            handle.get("nativeId") or handle.get("sessionId") or handle.get("threadId")
+        )
+        if sid and sid not in ids:
+            ids.append(sid)
+    return ids
 
 
-def activity_statuses(page, command):
-    for data, schema in (
-        (page, "orca-web.worktree-summary/v1"),
-        (command, "orca-web.apexes/v1"),
-    ):
-        if (
-            data["schema"] != schema
-            or data["stale"]
-            or data["connection"]["state"] != "connected"
+def session_costs(keys, windows, now):
+    prefix = "chat:agent-session:"
+    sessions = {k.removeprefix(prefix) for k in keys if k and k.startswith(prefix)}
+    if not sessions:
+        return {}, {}
+    with closing(
+        sqlite3.connect(
+            (ORCA / "agent-session-domain.db").as_uri() + "?mode=ro",
+            uri=True,
+            timeout=1,
+        )
+    ) as db:
+        handles = {
+            prefix + sid: native_ids(chain)
+            for sid, chain in db.execute(
+                """select session_id,json_extract(record_json,'$.providerHandleChain')
+            from agent_session_records where session_id in (select value from json_each(?))""",
+                (json.dumps(list(sessions)),),
+            )
+        }
+    ids = {sid for chain in handles.values() for sid in chain}
+    facts = {}
+    with closing(sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        for (
+            sid,
+            contract,
+            recent,
+            tokens,
+            normal,
+            cache,
+            output,
+            amount,
+            missing,
+            issue,
+            role,
+            repo,
+            observed,
+        ) in db.execute(
+            """select sid,vendor,t>=?,sum(tokens),sum(normal),sum(cache+short+long),sum(output),
+            sum(a),count(*)-count(a),nullif(issue,'-'),nullif(role,'unknown'),nullif(project,'unknown'),max(t)
+            from events where sid in (select value from json_each(?)) and t>=? and t<=?
+            group by 1,2,3,issue,role,project""",
+            (now - 3600, json.dumps(list(ids)), now - 90 * 86400, now),
         ):
-            raise ValueError("Orca unavailable")
-    registry = attribution.members()
-    entries = {}
-    for tree in page["worktrees"]:
-        ctx = {}
-        path = tree.get("path")
-        attribution.classify({"cwd": path}, ctx, registry)
-        repo = (
-            ctx.get("project")
-            or (tree.get("project") or {}).get("name")
-            or (project(path) if path else "unknown")
-        )
-        for agent in tree["agents"]:
-            entries[agent["id"]] = agent, repo
-
-    rows, parents, lookup = {}, {}, {}
-    partial = False
-    for key, parent, node, group in command_order(command):
-        if key not in entries or key in rows:
-            partial = True
-            continue
-        agent, repo = entries[key]
-        mark = agent.get("mark")
-        if mark not in ("working", "blocked", "waiting", "done", "sleeping", "unknown"):
-            mark = "unknown"
-        status = (
-            "monitoring"
-            if mark == "working" and agent.get("workingMode") == "monitoring"
-            else mark
-        )
-        # A coordinator can be done itself while its team is still working.
-        if group == "working" and status != "monitoring":
-            status = "working"
-        elif group == "sleeping":
-            status = "sleeping"
-        if parent is not None and parent not in rows:
-            parent = None
-            partial = True
-        parents[key] = parent
-        try:
-            since = int(
-                datetime.fromisoformat(
-                    agent.get("since") or node.get("stateStartedAt")
-                ).timestamp()
+            factor = windows.get(contract, {}).get("L")
+            facts.setdefault(sid, []).append(
+                dict(
+                    observed=observed,
+                    recent=recent,
+                    tokens=tokens,
+                    normal=normal,
+                    cache=cache,
+                    output=output,
+                    e=amount / factor if factor and not missing else None,
+                    issue=issue,
+                    role=role,
+                    project=repo,
+                )
             )
-        except (TypeError, ValueError, OverflowError):
-            since = None
-        rows[key] = dict(
-            project=repo,
-            vendor=agent.get("agentType"),
-            mark=mark,
-            status=status,
-            group=group,
-            depth=rows[parent]["depth"] + 1 if parent else 0,
-            dim=status in ("done", "sleeping"),
-            name=(node.get("bot") or {}).get("name")
-            or node.get("botName")
-            or node.get("title"),
-            model=(node.get("model") or {}).get("model"),
-            since=since,
+    return handles, facts
+
+
+def totals(parts, recent=False):
+    if not parts:
+        return None
+    selected = [p for p in parts if not recent or p["recent"]]
+    cost = {
+        k: sum(p[k] for p in selected) for k in ("tokens", "normal", "cache", "output")
+    }
+    cost["e"] = (
+        sum(p["e"] for p in selected)
+        if all(p["e"] is not None for p in selected or parts)
+        else None
+    )
+    return cost
+
+
+def timestamp(value):
+    return int(datetime.fromisoformat(value).timestamp()) if value else None
+
+
+def agent_card(page, windows=None, now=None):
+    if page["schema"] != "orca-web.monitor/v1":
+        raise ValueError("unsupported snapshot")
+    at = timestamp(page["at"])
+    if page["stale"] or at is None:
+        return dict(stale=True, at=at, running=None, rows=[])
+    items = page["items"]
+    keys = set()
+    for item in items:
+        keys.add(item["id"])
+        keys.update(item.get("memberIds", []))
+        keys.update(n["id"] for n in item["team"])
+    try:
+        handles, facts = session_costs(
+            keys, windows or {}, now if now is not None else int(time.time())
         )
-        if key.startswith("chat:agent-session:"):
-            lookup[key.removeprefix("chat:agent-session:")] = dict(
-                status=status, project=repo
+    except (sqlite3.Error, ValueError, OSError):
+        handles, facts = {}, {}
+
+    def parts_for(ids):
+        return [
+            p
+            for sid in dict.fromkeys(s for key in ids for s in handles.get(key, []))
+            for p in facts.get(sid, [])
+        ]
+
+    rows = []
+    running = 0
+    for root in items:
+        running += int(
+            root["group"] in ("working", "needs_action") and root["status"] != "unknown"
+        )
+        for node in [root, *root["team"]]:
+            parts = parts_for([node["id"]])
+            row = {
+                k: node.get(k)
+                for k in (
+                    "name",
+                    "status",
+                    "vendor",
+                    "model",
+                    "effort",
+                    "bot",
+                    "working",
+                    "total",
+                )
+            }
+            row.update(
+                key=hashlib.sha256(
+                    (node.get("key") or node["id"]).encode()
+                ).hexdigest()[:24],
+                since=timestamp(node.get("since")),
+                depth=node.get("depth", 0),
+                dim=node.get("dim", False),
+                cost=totals(parts),
+                hour=totals(parts, True),
+                reason={"blocked": "許可待ち", "waiting": "入力待ち"}.get(
+                    node["status"]
+                ),
             )
-    counts = Counter()
-    visible = set()
-    for key, row in rows.items():
-        if row["dim"]:
-            continue
-        counts[row["status"]] += 1
-        while key is not None and key not in visible:
-            visible.add(key)
-            key = parents[key]
-    return dict(
-        counts=dict(counts),
-        running=counts["working"] + counts["monitoring"],
-        rows=[row for key, row in rows.items() if key in visible],
-        partial=partial or len(rows) != len(entries),
-    ), lookup
+            parts.sort(key=lambda p: p["observed"])
+            for field in ("issue", "role", "project"):
+                row[field] = node.get(field) or next(
+                    (p[field] for p in reversed(parts) if p[field]), None
+                )
+            if node is root:
+                group = parts_for([root["id"], *root.get("memberIds", [])])
+                row.update(groupCost=totals(group), groupHour=totals(group, True))
+            rows.append(row)
+        rows[-1]["more"] = root["more"]
+    return dict(stale=False, at=at, running=running, rows=rows)
 
 
-def read_activity():
-    def get(path):
-        connection = HTTPConnection("127.0.0.1", 8791, timeout=3)
-        try:
-            connection.request("GET", path)
+def read_activity(windows=None):
+    try:
+        with closing(HTTPConnection("127.0.0.1", 8791, timeout=3)) as connection:
+            connection.request("GET", "/api/monitor")
             response = connection.getresponse()
             if response.status != 200:
                 raise ValueError("Orca unavailable")
-            return json.load(response)
-        finally:
-            connection.close()
+            return agent_card(json.load(response), windows)
+    except (
+        OSError,
+        HTTPException,
+        KeyError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        OverflowError,
+    ):
+        return dict(stale=True, at=None, running=None, rows=[])
 
-    return activity_statuses(get("/api/worktrees/summary"), get("/api/apexes"))
 
-
-def agents(now, statuses):
+def agents(now):
     db = sqlite3.connect(
         (ORCA / "agent-session-domain.db").as_uri() + "?mode=ro", uri=True, timeout=2
     )
-    rows = db.execute("""select session_id,json_extract(record_json,'$.provider'),
+    rows = db.execute("""select json_extract(record_json,'$.provider'),
         json_extract(record_json,'$.location.workspaceId'),json_extract(record_json,'$.lastTurn.at'),
         json_extract(record_json,'$.providerHandleChain'),max(last_activity_at)
         from agent_session_records left join journal_provider_activity using(session_id)
         where json_extract(record_json,'$.lastTurn.state')='open' group by session_id""").fetchall()
     db.close()
     live = []
-    for session, vendor, location, started, chain, last in rows:
+    for vendor, location, started, chain, last in rows:
         if not last or not started or last < started or now - last / 1000 > 120:
             continue
-        ids = []
-        for h in json.loads(chain or "[]"):
-            handle = h.get("handle") or {}
-            sid = (
-                handle.get("nativeId")
-                or handle.get("sessionId")
-                or handle.get("threadId")
-            )
-            if sid and sid not in ids:
-                ids.append(sid)
+        ids = native_ids(chain)
         live.append(
             dict(
-                status=statuses.get(session, {}).get("status"),
                 vendor=vendor,
-                project=statuses.get(session, {}).get("project")
-                or project((location or "").split("::")[-1]),
+                project=project((location or "").split("::")[-1]),
                 ids=ids,
                 started=started // 1000,
             )
         )
-    return live
+    return live, len(rows) - len(live)
 
 
-def collect(visible=True):
+def collect():
     now = int(time.time())
     result = dict(
         at=now,
@@ -205,18 +255,7 @@ def collect(visible=True):
         disk=round(shutil.disk_usage(HOME).free / 2**30, 1),
     )
     try:
-        result["orca"], statuses = read_activity() if visible else (None, {})
-    except (
-        OSError,
-        HTTPException,
-        KeyError,
-        ValueError,
-        TypeError,
-        AttributeError,
-    ):
-        result["orca"], statuses = None, {}
-    try:
-        result["agents"] = agents(now, statuses)
+        result["agents"], result["unconfirmed"] = agents(now)
     except (sqlite3.Error, ValueError, OSError):
         pass
     root = HOME / ".gemini-web-cli"

@@ -7,7 +7,6 @@ ROOT = Path(os.getenv("MONITOR_STATE", Path.home() / ".local/state/resource-moni
 DB = ROOT / "monitor.db"
 ring = collections.deque(maxlen=600)
 state = {}
-last_view = time.monotonic()
 requests = collections.deque(maxlen=10000)
 duration = {10: 604800, 300: 7776000, 86400: 31536000}
 
@@ -150,10 +149,7 @@ def serve(host):
             pass
 
         def do_GET(self):
-            global last_view
             start = time.monotonic()
-            if self.path in ("/", "/live", "/data"):
-                last_view = start
             if self.path == "/":
                 page = Path(__file__).with_name("index.html")
                 body = (
@@ -165,6 +161,14 @@ def serve(host):
                 body = (ROOT / "summary.json").read_bytes()
             elif self.path == "/live":
                 body = json.dumps(list(ring)[-60:]).encode()
+            elif self.path == "/agents":
+                from activity import read_activity
+
+                card = read_activity((state.get("c") or {}).get("windows", {}))
+                if card["at"] is None:
+                    # Let the visible page retain its last successful observation time.
+                    return self.send_error(503)
+                body = json.dumps(card, ensure_ascii=False).encode()
             elif self.path == "/data":
                 body = json.dumps(state, ensure_ascii=False).encode()
             elif self.path in ["/history/" + str(h) for h in (1, 24, 168, 720)]:
@@ -223,7 +227,7 @@ def run():
     db = connect(DB)
     jobs = [
         ("d", 600, delivery.collect),
-        ("b", 60, lambda: activity.collect(visible=time.monotonic() - last_view < 65)),
+        ("b", 60, activity.collect),
         ("sensor", 10, sensors.slow),
         ("c", 300, usage.collect),
     ]

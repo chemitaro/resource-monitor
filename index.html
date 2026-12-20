@@ -121,9 +121,6 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), en
 .badge { display: inline-flex; align-items: center; gap: .35em; padding: .08em .55em; border-radius: 4px; border: 1px solid var(--tone-line, var(--ds-border)); background: var(--tone-bg, var(--ds-surface-2)); color: var(--tone-ink, var(--ds-text-2)); font-size: 12px; font-weight: 700; line-height: 1.6; white-space: nowrap; }
 .badge::before { content: ""; display: var(--mark, none); width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
 .badge[data-tone] { --mark: inline-block; }
-.statuses { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.statuses li { display: flex; flex-direction: column; min-width: 96px; padding: 8px 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius); background: var(--ds-surface-2); }
-.statuses .status-name { font-size: 12px; font-weight: 650; color: var(--ds-text-2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .empty { margin: 0; padding: 14px 0; color: var(--ds-muted); font-size: 13px; }
 .big { font-size: 30px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .big small { font-size: 13px; font-weight: 600; color: var(--ds-muted); margin-left: 4px; }
@@ -188,6 +185,80 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), en
 .legend .pct { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ds-text-2); white-space: nowrap; }
 .stack { display: grid; gap: 8px; }
 
+/* Orca agents (one card, after the orca-web command view). State colors follow orca-web web/embed/agent-marks.css. */
+.orca {
+  --st-working: #0b8a4a; --st-working-bg: #e7f6ee; --st-working-line: #b3e0c6; --st-working-ink: #0a6b3a;
+  --st-blocked: #a86e00; --st-blocked-bg: #fff6dc; --st-blocked-line: #efd595; --st-blocked-ink: #7a5000;
+  --st-waiting: #2457c5; --st-waiting-bg: #edf2fc; --st-waiting-line: #c3d3f3; --st-waiting-ink: #1d469f;
+  --st-done: #7d8696; --st-done-bg: #f3f5f8; --st-done-line: #d6dbe3; --st-done-ink: #343c4a;
+  --st-unknown: #7048c0; --st-unknown-bg: #f3effc; --st-unknown-line: #d6c8f2; --st-unknown-ink: #5b37a6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .orca {
+    --st-working: #3ddc84; --st-working-bg: rgb(61 220 132 / 10%); --st-working-line: rgb(61 220 132 / 28%); --st-working-ink: #7ce8ab;
+    --st-blocked: #ffc93c; --st-blocked-bg: rgb(255 201 60 / 10%); --st-blocked-line: rgb(255 201 60 / 28%); --st-blocked-ink: #ffd978;
+    --st-waiting: #6f9dff; --st-waiting-bg: rgb(111 157 255 / 10%); --st-waiting-line: rgb(111 157 255 / 28%); --st-waiting-ink: #a8c3ff;
+    --st-done: #7f889a; --st-done-bg: rgb(163 172 187 / 9%); --st-done-line: rgb(163 172 187 / 26%); --st-done-ink: #d0d6df;
+    --st-unknown: #b79bff; --st-unknown-bg: rgb(183 155 255 / 10%); --st-unknown-line: rgb(183 155 255 / 28%); --st-unknown-ink: #d2c0ff;
+  }
+}
+:root[data-theme="dark"] .orca {
+  --st-working: #3ddc84; --st-working-bg: rgb(61 220 132 / 10%); --st-working-line: rgb(61 220 132 / 28%); --st-working-ink: #7ce8ab;
+  --st-blocked: #ffc93c; --st-blocked-bg: rgb(255 201 60 / 10%); --st-blocked-line: rgb(255 201 60 / 28%); --st-blocked-ink: #ffd978;
+  --st-waiting: #6f9dff; --st-waiting-bg: rgb(111 157 255 / 10%); --st-waiting-line: rgb(111 157 255 / 28%); --st-waiting-ink: #a8c3ff;
+  --st-done: #7f889a; --st-done-bg: rgb(163 172 187 / 9%); --st-done-line: rgb(163 172 187 / 26%); --st-done-ink: #d0d6df;
+  --st-unknown: #b79bff; --st-unknown-bg: rgb(183 155 255 / 10%); --st-unknown-line: rgb(183 155 255 / 28%); --st-unknown-ink: #d2c0ff;
+}
+.orca [data-st="working"], .orca [data-st="monitoring"], .orca [data-st="live"] { --st: var(--st-working); --st-bg: var(--st-working-bg); --st-line: var(--st-working-line); --st-ink: var(--st-working-ink); }
+.orca [data-st="blocked"] { --st: var(--st-blocked); --st-bg: var(--st-blocked-bg); --st-line: var(--st-blocked-line); --st-ink: var(--st-blocked-ink); }
+.orca [data-st="waiting"] { --st: var(--st-waiting); --st-bg: var(--st-waiting-bg); --st-line: var(--st-waiting-line); --st-ink: var(--st-waiting-ink); }
+.orca [data-st="done"] { --st: var(--st-done); --st-bg: var(--st-done-bg); --st-line: var(--st-done-line); --st-ink: var(--st-done-ink); }
+.orca [data-st="unknown"] { --st: var(--st-unknown); --st-bg: var(--st-unknown-bg); --st-line: var(--st-unknown-line); --st-ink: var(--st-unknown-ink); }
+.orca { padding-bottom: 10px; }
+.ohead { display: flex; align-items: baseline; gap: 8px; }
+.ohead h3 { margin: 0; font-size: 15px; }
+.ohead .n { font-size: 13px; color: var(--ds-text-2); font-variant-numeric: tabular-nums; }
+.ohead .upd { margin-left: auto; font-size: 11px; color: var(--ds-faint); font-family: var(--ds-font-mono); white-space: nowrap; }
+.ohead .upd[data-stale] { color: var(--ds-warn-ink); }
+.otree { margin: 0; padding: 0; list-style: none; }
+/* Row columns: [indent] mark state title facts. Facts is one flex cell, so a short value can be added without new columns. */
+.orow { display: grid; grid-template-columns: 22px auto minmax(0, 1fr) auto; align-items: center; gap: 0 6px; min-height: 32px; padding: 4px 2px; border-top: 1px solid var(--ds-border); }
+.orow:first-child { border-top: 0; }
+.orow[data-depth] { grid-template-columns: calc(min(var(--d, 1), 6) * 14px) 22px auto minmax(0, 1fr) auto; }
+.orow[data-dim] > :not(.orow__tree) { opacity: .5; }
+.orow__tree, .omore__tree { color: var(--ds-faint); font-family: var(--ds-font-mono); font-size: 12px; text-align: right; }
+.omark { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--st-line); background: var(--st-bg); color: var(--ds-text); }
+.omark > svg.logo { width: 13px; height: 13px; display: block; }
+.omark[data-st="working"]::after { content: ""; position: absolute; inset: -1.5px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--st); border-right-color: var(--st); animation: omark-spin 1s linear infinite; }
+@keyframes omark-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .omark[data-st="working"]::after { animation: none; } }
+.omark .badge-ico { position: absolute; right: -5px; bottom: -4px; width: 12px; height: 12px; padding: 1px; border-radius: 50%; background: var(--ds-surface); color: var(--st); box-shadow: 0 0 0 1px var(--st-line); }
+.ost { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--st-bg); color: var(--st-ink); white-space: nowrap; }
+.orow__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; margin: 0; padding: 0; border: 0; background: none; color: inherit; font-family: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+.orow__title:hover { text-decoration: underline; text-decoration-color: var(--ds-faint); }
+.orow__title .proj { color: var(--ds-faint); font-size: 11px; margin-left: 6px; }
+.orow__title .kids { font-size: 11px; color: var(--ds-text-2); background: var(--ds-surface-2); border-radius: 4px; padding: 0 5px; margin-left: 4px; }
+.orow__facts { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--ds-muted); font-family: var(--ds-font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.orow__facts .use { color: var(--ds-text-2); }
+.omore { display: grid; grid-template-columns: calc(min(var(--d, 0), 6) * 14px + 22px) auto; gap: 0 6px; padding: 0 2px 4px; font-size: 11px; color: var(--ds-muted); }
+.ofoot { margin: 6px 0 0; font-size: 11px; color: var(--ds-faint); }
+.odet { grid-column: 1 / -1; margin: 2px 0 4px 50px; font-size: 12px; color: var(--ds-muted); }
+.orow[data-depth] .odet { margin-left: calc(min(var(--d, 1), 6) * 14px + 50px); }
+.odet[hidden] { display: none; }
+.odet dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; }
+.odet dt { color: var(--ds-faint); }
+.odet dd { margin: 0; color: var(--ds-text-2); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+/* Phone: two lines. The title shrinks (ellipsis); elapsed, model, effort and cost always stay visible on the second line. */
+@media (max-width: 480px) {
+  .orow__title .proj { display: none; }
+  .orow { grid-template-columns: 22px auto minmax(0, 1fr); }
+  .orow[data-depth] { grid-template-columns: calc(min(var(--d, 1), 6) * 10px) 22px auto minmax(0, 1fr); }
+  .orow__facts { grid-column: 2 / -1; flex-wrap: wrap; white-space: normal; font-size: 10px; }
+  .orow[data-depth] .orow__facts { grid-column: 3 / -1; }
+  .orow__facts > * { white-space: nowrap; }
+  .odet, .orow[data-depth] .odet { margin-left: 20px; }
+}
+
 /* Sheet (one level of detail) */
 dialog.sheet { width: min(920px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--ds-border); border-radius: 12px; background: var(--ds-surface); color: var(--ds-text); box-shadow: var(--ds-shadow-l); }
 dialog.sheet::backdrop { background: rgb(10 14 22 / 45%); }
@@ -240,12 +311,8 @@ footer { max-width: 1320px; margin: 0 auto; padding: 0 var(--ds-gutter) 32px; co
     <div class="tiles" id="tiles"></div>
   </section>
   <section class="band" aria-labelledby="h-orca">
-    <h2 id="h-orca">Orca Activity の状態別の件数 <span class="sub">Orca の activity.status をそのまま表示</span></h2>
-    <article class="card" id="card-orca"></article>
-  </section>
-  <section class="band" aria-labelledby="h-agents">
-    <h2 id="h-agents">直近120秒に活動した open のターン <span class="sub">明細。Orca の状態別の件数とは別の観測</span></h2>
-    <article class="card" id="card-agents"></article>
+    <h2 id="h-orca">Orca のエージェント</h2>
+    <article class="card orca" id="card-orca"></article>
   </section>
   <section class="band" aria-labelledby="h-use">
     <h2 id="h-use">使い道（直近7日） <span class="sub" id="use-sub"></span></h2>
@@ -266,7 +333,7 @@ footer { max-width: 1320px; margin: 0 auto; padding: 0 var(--ds-gutter) 32px; co
     <div class="grid" style="--min: 220px" id="streams"></div>
   </section>
 </main>
-<footer>$E は実績にもとづく想定額で、請求額・残枠・現金支出ではありません。$A は利用時点の標準単価による API 換算の参考額です。時刻は日本時間で表示します。</footer>
+<footer>$E は実績にもとづく想定額で、請求額・残枠・現金支出ではありません。$A は利用時点の標準単価による API 換算の参考額です。時刻は日本時間で表示します。エージェントのロゴは orca-web 経由で stablyai/orca（MIT License）から、監視中の脈波は lucide（ISC License）から写しました（許諾の全文はこのページのソースの注記）。Claude・OpenAI・Gemini・Antigravity のロゴは各社の商標です。</footer>
 <div class="tip" id="tip" hidden></div>
 <dialog class="sheet" id="sheet" aria-labelledby="sheet-title">
   <div class="sheet__head"><h3 id="sheet-title"></h3>
@@ -274,6 +341,53 @@ footer { max-width: 1320px; margin: 0 auto; padding: 0 var(--ds-gutter) 32px; co
   </div>
   <div class="sheet__body" id="sheet-body"></div>
 </dialog>
+<!--
+Third-party notices for the agent logos and the monitoring mark in the Orca card
+(copied through orca-web web/embed/agent-marks-icons.js):
+
+Claude, OpenAI (Codex) and Gemini logo paths: stablyai/orca, MIT License.
+Claude, OpenAI, Gemini and Antigravity logos are trademarks of Anthropic, OpenAI and Google LLC.
+
+MIT License
+
+Copyright (c) 2026 Lovecast Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Monitoring pulse (Activity icon): lucide-react, ISC License.
+
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+-->
 <script>
 "use strict";
 (() => {
@@ -898,63 +1012,131 @@ async function historyDetail(key, hours = 24) {
       el("dt", null, "観測した時間"), el("dd", null, `${dur(seconds)} / ${dur(hours * 3600)}（${pct(100 * seconds / (hours * 3600))}）`)));
 }
 
-// ---------- Orca Activity statuses (verbatim activity.status; no own states, totals or grouping) ----------
-function renderOrca() {
-  const card = $("card-orca"), b = data.b;
-  const head = cardHead("Orca Activity の一覧", b ? `観測 ${ago(data.b_at)}` : null);
-  if (!b) return fill(card, head, el("p", { class: "empty" }, data.b === undefined ? "収集を待っています（1分ごと）。" : "取得に失敗しました。"));
-  const o = b.orca;
-  const counts = o && typeof o.counts === "object" && o.counts !== null && !Array.isArray(o.counts) ? Object.entries(o.counts).filter(([, v]) => isNum(v)) : null;
-  if (o && o.listed === false) return fill(card, head, el("p", { class: "empty" }, "Orca Activity の一覧の対象外です。"));
-  if (!counts) return fill(card, head, el("p", { class: "empty" }, "Orca Activity の状態：欠測（未取得）。"));
-  const notes = [
-    o.partial === true ? el("span", { class: "badge", "data-tone": "warn" }, "一部取得") : null,
-    isNum(o.missing) && o.missing > 0 ? el("span", { class: "badge", "data-tone": "warn" }, `状態欠測 ${n(o.missing)}件`) : null,
-  ].filter(Boolean);
-  fill(card, head,
-    notes.length ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, notes) : null,
-    counts.length ? el("ul", { class: "statuses" }, counts.map(([k, v]) => el("li", { "data-status": k },
-      el("span", { class: "status-name" }, k), el("span", { class: "big" }, n(v), el("small", null, "件"))))) : el("p", { class: "empty" }, "一覧に載っている activity はありません。"),
-    el("p", { class: "small muted", style: "margin:0" }, "Orca Activity の一覧に載る activity.status ごとの件数です。状態名は Orca のままで、合計や分類はしていません。一覧に載らない（listed=false）activity は対象外で数えません。"));
+// ---------- Orca agents: one card after the orca-web command view ----------
+// Logos (viewBox and path data only, drawn with createElementNS) are copied from orca-web web/embed/agent-marks-icons.js,
+// (path numbers split by spaces only), which copied them from stablyai/orca (MIT): Claude/OpenAI from src/renderer/src/components/status-bar/icons.tsx,
+// Gemini from .../accounts/provider-icons.tsx, Antigravity traced from src/shared/agent-icons/antigravity.png.
+// The monitoring pulse is lucide "activity" (ISC). The logos are trademarks of Anthropic, OpenAI and Google LLC.
+const LOGOS = {"claude":{"label":"Claude","viewBox":"0 0 24 24","paths":[{"d":"M4.709 15.955l4.72-2.647 .08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352 .48-.321 .686 .06 1.52 .103 2.278 .158 1.652 .097 2.449 .255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008 .656-.722 .881 .06 .225 .061 .893 .686 1.908 1.476 2.491 1.833 .365 .304 .145-.103 .019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283 .134 6.696 0l.996 .134 .42 .364 .62 1.414 1.002 2.229 1.555 3.03 .456 .898 .243 .832 .091 .255h.158V9.01l.128-1.706 .237-2.095 .23-2.695 .08-.76 .376-.91 .747-.492 .584 .28 .48 .685-.067 .444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242 .985-1.306 1.652-2.064 .73-.82 .85-.904 .547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36 .073 .11 .188-.02 2.856-.606 1.543-.28 1.841-.315 .833 .388 .091 .395-.328 .807-1.969 .486-2.309 .462-3.439 .813-.042 .03 .049 .061 1.549 .146 .662 .036h1.622l3.02 .225 .79 .522 .474 .638-.079 .485-1.215 .62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33 .127 .578-.322 .455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444 .649 2.345 3.521 .122 1.08-.17 .353-.608 .213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14 .08-.674 7.254-.316 .37-.729 .28-.607-.461-.322-.747 .322-1.476 .389-1.924 .315-1.53 .286-1.9 .17-.632-.012-.042-.14 .018-1.434 1.967-2.18 2.945-1.726 1.845-.414 .164-.717-.37 .067-.662 .401-.589 2.388-3.036 1.44-1.882 .93-1.086-.006-.158h-.055L4.132 18.56l-1.13 .146-.487-.456 .061-.746 .231-.243 1.908-1.312-.006 .006z","fill":"#D97757","fillRule":"nonzero"}]},"codex":{"label":"Codex","viewBox":"0 0 24 24","paths":[{"d":"M9.205 8.658v-2.26c0-.19 .072-.333 .238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024 .547l-4.71-2.759a.797 .797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433 .433 0 01.476 0l4.543 2.617c1.309 .76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927 .333 2.712 .928L8.23 5.067c-.285 .166-.428 .404-.428 .737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166 .428-.404 .428-.737v-6.898l1.974 1.142c.167 .095 .238 .238 .238 .428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333 .143 .571 .428 .738l5.947 3.449-1.95 1.118a.432 .432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19 .024-.38 .047-.57l4.686 2.71c.286 .167 .571 .167 .856 0l5.97-3.448v2.26c0 .19-.07 .333-.237 .428l-4.543 2.616c-.619 .357-1.356 .523-2.117 .523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448 .119-.5 .19-.999 .19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26 .095-1.88 .31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666 .713 3.283 1.998 4.448-.119 .5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946 .642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z","fill":"currentColor","fillRule":"evenodd"}]},"antigravity":{"label":"Antigravity","viewBox":"0 0 64 64","paths":[{"d":"M32 0C30.33 0 28.42 0.73 27 1.4C25.58 2.07 24.5 2.98 23.5 4C22.5 5.02 21.75 6.25 21 7.5C20.25 8.75 19.58 10.17 19 11.5C18.42 12.83 18 13.92 17.5 15.5C17 17.08 16.5 19 16 21C15.5 23 15 25.42 14.5 27.5C14 29.58 13.5 31.58 13 33.5C12.5 35.42 12 37.33 11.5 39C11 40.67 10.5 42.08 10 43.5C9.5 44.92 9 46.25 8.5 47.5C8 48.75 7.58 49.83 7 51C6.42 52.17 5.67 53.42 5 54.5C4.33 55.58 3.7 56.5 3 57.5C2.3 58.5 1.3 59.67 0.8 60.5C0.3 61.33 -0.03 61.95 0 62.5C0.03 63.05 0.5 63.55 1 63.8C1.5 64.05 2.33 64.08 3 64C3.67 63.92 4.33 63.63 5 63.3C5.67 62.97 6.25 62.55 7 62C7.75 61.45 8.75 60.67 9.5 60C10.25 59.33 10.92 58.75 11.5 58C12.08 57.25 12.5 56.33 13 55.5C13.5 54.67 14 53.92 14.5 53C15 52.08 15.5 51 16 50C16.5 49 17 47.92 17.5 47C18 46.08 18.5 45.33 19 44.5C19.5 43.67 20 42.83 20.5 42C21 41.17 21.5 40.25 22 39.5C22.5 38.75 22.83 38.17 23.5 37.5C24.17 36.83 25.08 36.03 26 35.5C26.92 34.97 28 34.55 29 34.3C30 34.05 31 34 32 34C33 34 34 34.05 35 34.3C36 34.55 37.08 34.97 38 35.5C38.92 36.03 39.83 36.83 40.5 37.5C41.17 38.17 41.5 38.75 42 39.5C42.5 40.25 43 41.17 43.5 42C44 42.83 44.5 43.67 45 44.5C45.5 45.33 46 46.08 46.5 47C47 47.92 47.5 49 48 50C48.5 51 49 52.08 49.5 53C50 53.92 50.5 54.67 51 55.5C51.5 56.33 51.92 57.25 52.5 58C53.08 58.75 53.75 59.33 54.5 60C55.25 60.67 56.25 61.45 57 62C57.75 62.55 58.33 62.97 59 63.3C59.67 63.63 60.33 63.92 61 64C61.67 64.08 62.5 64.05 63 63.8C63.5 63.55 63.97 63.05 64 62.5C64.03 61.95 63.7 61.33 63.2 60.5C62.7 59.67 61.7 58.5 61 57.5C60.3 56.5 59.67 55.58 59 54.5C58.33 53.42 57.58 52.17 57 51C56.42 49.83 56 48.75 55.5 47.5C55 46.25 54.5 44.92 54 43.5C53.5 42.08 53 40.67 52.5 39C52 37.33 51.5 35.42 51 33.5C50.5 31.58 50 29.58 49.5 27.5C49 25.42 48.5 23 48 21C47.5 19 47 17.08 46.5 15.5C46 13.92 45.58 12.83 45 11.5C44.42 10.17 43.75 8.75 43 7.5C42.25 6.25 41.5 5.02 40.5 4C39.5 2.98 38.42 2.07 37 1.4C35.58 0.73 33.67 0 32 0Z","fill":"#3587FF"}]},"gemini":{"label":"Gemini","viewBox":"0 0 65 65","paths":[{"d":"M32.447 0c.68 0 1.273 .465 1.439 1.125a38.904 38.904 0 001.999 5.905c2.152 5 5.105 9.376 8.854 13.125 3.751 3.75 8.126 6.703 13.125 8.855a38.98 38.98 0 005.906 1.999c.66 .166 1.124 .758 1.124 1.438 0 .68-.464 1.273-1.125 1.439a38.902 38.902 0 00-5.905 1.999c-5 2.152-9.375 5.105-13.125 8.854-3.749 3.751-6.702 8.126-8.854 13.125a38.973 38.973 0 00-2 5.906 1.485 1.485 0 01-1.438 1.124c-.68 0-1.272-.464-1.438-1.125a38.913 38.913 0 00-2-5.905c-2.151-5-5.103-9.375-8.854-13.125-3.75-3.749-8.125-6.702-13.125-8.854a38.973 38.973 0 00-5.905-2A1.485 1.485 0 010 32.448c0-.68 .465-1.272 1.125-1.438a38.903 38.903 0 005.905-2c5-2.151 9.376-5.104 13.125-8.854 3.75-3.749 6.703-8.125 8.855-13.125a38.972 38.972 0 001.999-5.905A1.485 1.485 0 0132.447 0z","fill":"#3186FF"}]},"other":{"label":"ほかの種類","viewBox":"0 0 16 16","paths":[{"d":"M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 1 1 0-11z","fill":"none","stroke":"currentColor","strokeWidth":"1.5"},{"d":"M8 6.25a1.75 1.75 0 1 1 0 3.5a1.75 1.75 0 1 1 0-3.5z","fill":"currentColor"}]},"none":{"label":"エージェント","viewBox":"0 0 16 16","paths":[{"d":"M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 1 1 0-11z","fill":"none","stroke":"currentColor","strokeWidth":"1.5","strokeDasharray":"2 2"}]}};
+const PULSE = { viewBox: "0 0 24 24", paths: [{"d":"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2","fill":"none","stroke":"currentColor","strokeWidth":"2","strokeLinecap":"round","strokeLinejoin":"round"}] };
+const PATH_ATTRS = [["d", "d"], ["fill", "fill"], ["fillRule", "fill-rule"], ["stroke", "stroke"], ["strokeWidth", "stroke-width"], ["strokeDasharray", "stroke-dasharray"], ["strokeLinecap", "stroke-linecap"], ["strokeLinejoin", "stroke-linejoin"]];
+function shape(sh, cls) {
+  return sv("svg", { class: cls, viewBox: sh.viewBox, "aria-hidden": "true", focusable: "false" },
+    sh.paths.map((p) => sv("path", Object.fromEntries(PATH_ATTRS.filter(([k]) => typeof p[k] === "string").map(([k, a]) => [a, p[k]])))));
+}
+const LOGO_KEY = { claude: "claude", "claude-agent-teams": "claude", anthropic: "claude", codex: "codex", openai: "codex", gemini: "gemini", antigravity: "antigravity" };
+const logoKey = (v) => v == null || v === "" ? "none" : LOGO_KEY[String(v).toLowerCase()] || "other";
+// Status names and marks follow orca-web (live is its "running without a tab").
+const ORCA_STATES = { working: "作業中", monitoring: "監視中", blocked: "許可待ち", waiting: "入力待ち", live: "動作中", done: "完了", unknown: "不明" };
+const stKey = (s) => Object.hasOwn(ORCA_STATES, s) ? s : "unknown";
+const hms = (t) => isNum(t) ? JSTS.format(new Date(t * 1000)) : "—";
+function orcaMark(row) {
+  const st = stKey(row.status), key = logoKey(row.vendor);
+  return el("span", { class: "omark", "data-st": st, title: LOGOS[key].label },
+    shape(LOGOS[key], "logo"), st === "monitoring" ? shape(PULSE, "badge-ico") : null);
+}
+// One short value each; return null to leave it out. Add an entry here to show another value on every row.
+// model and effort are Orca's raw values, never shortened or mapped; each missing one is "—".
+const raw = (v) => v == null || v === "" ? "—" : String(v);
+const ROW_FACTS = [
+  (r) => el("span", { class: "t", title: isNum(r.since) ? `${when(r.since)}から` : "開始時刻なし" }, isNum(r.since) ? dur(now() - r.since) : "—"),
+  (r) => el("span", { class: "model", title: "モデル（Orca の値）" }, raw(r.model)),
+  (r) => el("span", { class: "effort", title: "推論レベル（Orca の値）" }, raw(r.effort)),
+  (r) => el("span", { class: "use", title: "このエージェント自身の起動からの累計（観測分・最大90日）" }, costText(r.cost)),
+];
+// Costs are computed by the server: {tokens, e, normal, cache, output}. null (whole or one value) is "—", never 0.
+const costObj = (c) => c && typeof c === "object" && !Array.isArray(c) ? c : null;
+function costText(c) {
+  c = costObj(c);
+  return c ? `${tok(c.tokens)} · $E ${usd(c.e)}` : "—";
+}
+function costParts(c) {
+  c = costObj(c);
+  return c ? `入力 ${tok(c.normal)}・キャッシュ ${tok(c.cache)}・出力 ${tok(c.output)}` : "—";
+}
+// The title is a button that opens this row's details right below it. Open rows stay open across
+// the 10-second refresh by the server's stable row.key; a row without a key still opens, but not across refreshes.
+const openKeys = new Set();
+let detailSeq = 0;
+const rowKey = (r) => typeof r.key === "string" && r.key ? r.key : null;
+function orcaDetails(r, id) {
+  const lead = isNum(r.total) && r.total > 0;  // the group's total only on a coordinator's row
+  return el("div", { class: "odet", id }, el("dl", null, [
+    ["本人の累計", `${costText(r.cost)}（起動から・観測分・最大90日）`],
+    ["本人の直近60分", costText(r.hour)],
+    lead ? ["組の合計", `${costText(r.groupCost)}（統括＋配下）`] : null,
+    lead ? ["組の直近60分", costText(r.groupHour)] : null,
+    ["トークンの内訳", costParts(r.cost)],
+    ["project", raw(r.project)],
+    ["Issue", raw(r.issue)],
+    ["Bot", raw(r.bot)],
+    ["役割", raw(r.role)],
+    ["待ちの理由", raw(r.reason)],
+  ].filter(Boolean).map(([k, v]) => [el("dt", null, k), el("dd", null, v)])));
+}
+function orcaRow(r) {
+  const depth = isNum(r.depth) && r.depth > 0 ? Math.floor(r.depth) : 0;
+  const st = stKey(r.status), key = rowKey(r), id = `odet-${++detailSeq}`;
+  const kids = isNum(r.total) && r.total > 0 ? `配下 ${isNum(r.working) ? n(r.working) : "—"}/${n(r.total)}` : null;
+  let open = !!key && openKeys.has(key);
+  const panel = orcaDetails(r, id);
+  if (!open) panel.setAttribute("hidden", "");
+  const title = el("button", { class: "orow__title", type: "button", "aria-expanded": String(open), "aria-controls": id, "data-key": key },
+    typeof r.name === "string" && r.name ? r.name : "名前なし",
+    depth === 0 && r.project ? el("small", { class: "proj" }, String(r.project)) : null,
+    kids ? el("span", { class: "kids" }, kids) : null);
+  // A native button: click, tap, Enter and Space all toggle.
+  title.addEventListener("click", () => {
+    open = !open;
+    title.setAttribute("aria-expanded", String(open));
+    if (open) panel.removeAttribute("hidden"); else panel.setAttribute("hidden", "");
+    if (key) { if (open) openKeys.add(key); else openKeys.delete(key); }
+  });
+  return el("li", { class: "orow", "data-depth": depth || null, "data-dim": r.dim === true || null, vars: depth ? { "--d": depth } : null },
+    depth ? el("span", { class: "orow__tree", "aria-hidden": "true" }, "└") : null,
+    orcaMark(r),
+    el("span", { class: "ost", "data-st": st }, ORCA_STATES[st]),
+    title,
+    el("span", { class: "orow__facts" }, ROW_FACTS.map((f) => f(r))),
+    panel);
+}
+function orcaMore(r) {
+  const depth = isNum(r.depth) && r.depth > 0 ? Math.floor(r.depth) : 0;
+  return isNum(r.more) && r.more > 0 ? el("li", { class: "omore", vars: { "--d": depth } }, el("span", { class: "omore__tree", "aria-hidden": "true" }, "…"), `ほか ${n(r.more)}`) : null;
 }
 
-// ---------- open turns active in the last 120 seconds ----------
-function agentStatus(a) {
-  if (a.listed === false) return el("span", { class: "badge" }, "対象外");
-  if (a.status == null) return el("span", { class: "badge", "data-tone": "warn" }, "状態欠測");
-  return el("span", { class: "badge", "data-status": String(a.status) }, String(a.status));
+// /agents (same origin): fetched only while the page is shown, on load or return and every 10 seconds.
+// Each request has a number; an answer older than the one already shown is dropped, so a slow reply never overwrites.
+let agents = { body: null, ok: null, good: null }, agentsSeq = 0, agentsShown = 0;
+async function tickAgents() {
+  const seq = ++agentsSeq;
+  let body = null;
+  try { const r = await get("/agents", 8000); if (r && typeof r === "object" && !Array.isArray(r)) body = r; } catch {}
+  if (seq < agentsShown) return;
+  agentsShown = seq;
+  agents = body ? { body, ok: true, good: body } : { body: agents.good, ok: false, good: agents.good };
+  try { renderOrca(); } catch (err) { console.error("renderOrca", err); }
 }
-function renderAgents() {
-  const card = $("card-agents"), b = data.b;
-  const head = cardHead("直近120秒の活動（open のターン）", b ? `観測 ${ago(data.b_at)}` : null);
-  if (!b) return fill(card, head, el("p", { class: "empty" }, data.b === undefined ? "収集を待っています（1分ごと）。" : "取得に失敗しました。"));
-  if (!Array.isArray(b.agents)) return fill(card, head, el("p", { class: "empty" }, "直近120秒の活動を確認できません（欠測）。"));
-  const bySid = groupBy(rowsOf(), (r) => r.sid);
-  const items = b.agents.map((a) => {
-    const ids = Array.isArray(a.ids) ? a.ids : [];
-    const all = ids.flatMap((id) => bySid.get(id) || []);
-    const since = isNum(a.started) ? Math.floor(a.started / 3600) * 3600 : Infinity;
-    const recent = all.filter((r) => r.t >= since);
-    const lastRow = all.reduce((p, r) => (!p || r.t > p.t ? r : p), null);
-    return { a, all, recent, lastRow };
-  });
-  const runRows = items.flatMap((x) => x.recent);
-  const allRows = rowsOf();
-  fill(card, head,
-    el("div", { class: "grid", style: "--min: 200px; gap: 10px" },
-      el("div", null, el("div", { class: "small muted" }, "直近120秒に活動した open のターン"), el("div", { class: "big" }, n(b.agents.length), el("small", null, "件"), b.unconfirmed ? el("small", null, ` ・ open で120秒以上活動なし ${b.unconfirmed}`) : null)),
-      el("div", null, el("div", { class: "small muted" }, "この明細の小計（開始の時間帯から）"), el("div", { class: "num", style: "font-weight:700;font-size:16px" }, `${tok(sumTok(runRows))} トークン`), el("div", { class: "small" }, `$E ${moneyText(money(runRows, "e"))} ・ $A ${moneyText(money(runRows, "a"))}`)),
-      el("div", null, el("div", { class: "small muted" }, "期間の総額（直近7日・全体）"), el("div", { class: "num", style: "font-weight:700;font-size:16px" }, `${tok(sumTok(allRows))} トークン`), el("div", { class: "small" }, `$E ${moneyText(money(allRows, "e"))} ・ $A ${moneyText(money(allRows, "a"))}`))),
-    items.length ? el("ul", { class: "rows" }, items.map(({ a, recent, lastRow, all }) => {
-      const v = vendorOf(a.vendor);
-      return el("li", null,
-        el("span", { class: "sw", vars: { "--c": v.c } }),
-        el("span", { class: "grow" }, el("b", null, a.project || "unknown"), " ", agentStatus(a), " ",
-          el("span", { class: "muted" }, [v.tool || v.name, lastRow ? roleName(lastRow.role) : null, lastRow && lastRow.issue !== "-" ? lastRow.issue : null].filter(Boolean).join(" / ")),
-          " ", el("span", { class: "small muted" }, isNum(a.started) ? `${dur(now() - a.started)}経過` : "")),
-        el("span", { class: "end" }, all.length ? `${tok(sumTok(recent))} ・ $E ${moneyText(money(recent, "e"))}` : el("span", { class: "muted small" }, "利用記録と未照合")),
-        all.length ? more("詳細", () => usageDetail(`${a.project || "unknown"} のセッション`, all, "このセッションの直近7日の利用です（ターンの開始前を含みます）。")) : null);
-    })) : el("p", { class: "empty" }, "直近120秒に活動した open のターンはありません。"));
+function renderOrca() {
+  const card = $("card-orca"), { body, ok } = agents;
+  const fresh = ok === true && body.stale !== true;
+  const rows = body && Array.isArray(body.rows) ? body.rows.filter((r) => r && typeof r === "object") : [];
+  const count = fresh && isNum(body.running) ? `${n(body.running)}組` : "—";
+  const upd = ok === null ? "" : fresh ? `更新 ${hms(body.at)}` : `未確認・最終 ${hms(body && body.at)}`;
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+  const items = rows.flatMap((r) => [orcaRow(r), orcaMore(r)]);
+  fill(card,
+    el("div", { class: "ohead" }, el("h3", null, "稼働中"), el("span", { class: "n" }, count),
+      upd ? el("span", { class: "upd", "data-stale": !fresh || null }, upd) : null),
+    rows.length ? el("ul", { class: "otree", "aria-label": "稼働中のエージェント" }, items)
+      : el("p", { class: "empty" }, ok === null ? "取得中です。"
+        : fresh && body.running === 0 ? "稼働中のエージェントはありません。"
+        : body && isNum(body.at) ? `Orca の状態を読めていません。最後に読めたのは ${hms(body.at)} です。` : "Orca の状態を読めていません。"),
+    rows.length ? el("p", { class: "ofoot" }, "右端はモデル・推論レベル（Orca の値）と、そのエージェント自身の起動からのトークンと $E（観測分・最大90日）。題名を押すと詳しい内容を開閉します。") : null);
+  // Forget open rows that are gone; give focus back to the same row's title after the refresh.
+  const live = new Set(rows.map(rowKey));
+  for (const k of openKeys) if (!live.has(k)) openKeys.delete(k);
+  if (focused) for (const b of card.querySelectorAll ? card.querySelectorAll("button.orow__title") : []) if (b.dataset.key === focused) { b.focus(); break; }
 }
 
 // ---------- pies ----------
@@ -1085,7 +1267,7 @@ function renderNotices() {
 }
 
 function renderData() {
-  const parts = [renderBurn, renderSpeed, renderGemini, renderDot, renderHuman, renderOrca, renderAgents, renderPies, renderPR, renderStreams, renderNotices];
+  const parts = [renderBurn, renderSpeed, renderGemini, renderDot, renderHuman, renderOrca, renderPies, renderPR, renderStreams, renderNotices];
   for (const f of parts) { try { f(); } catch (err) { console.error(f.name, err); } }
   const c = data.c;
   $("week-sub").textContent = c && isNum(data.c_at) ? `観測 ${ago(data.c_at)}` : "";
@@ -1115,11 +1297,13 @@ async function tickData() {
 }
 setupTiles(); setupUnit(); renderData(); renderLive();
 tickLive(); tickData();
+if (!document.hidden) tickAgents();
 let resizeTimer = 0, lastW = innerWidth;
 addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (Math.abs(innerWidth - lastW) > 40) { lastW = innerWidth; renderData(); } }, 250); });
 setInterval(() => { if (!document.hidden) tickLive(); }, 1000);
 setInterval(() => { if (!document.hidden) tickData(); }, 30000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickLive(); tickData(); } });
+setInterval(() => { if (!document.hidden) tickAgents(); }, 10000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickLive(); tickData(); tickAgents(); } });
 })();
 </script>
 </body>
