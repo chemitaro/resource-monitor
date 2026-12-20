@@ -1,5 +1,5 @@
 import unittest
-from activity import requests_by_state
+from events import relay_stats
 
 
 class Activity(unittest.TestCase):
@@ -8,6 +8,6 @@ class Activity(unittest.TestCase):
             dict(original="r", local=True, lines=["Orca｜依頼｜"]),
             dict(original="r", local=False, lines=["```", "Dot｜進み具合｜"]),
         ]
-        self.assertEqual(requests_by_state(rows), {"r": "進行中"})
+        self.assertEqual(relay_stats(rows, {})["open"], 1)
         rows.append(dict(original="r", local=False, lines=["```", "Dot｜最終｜"]))
-        self.assertEqual(requests_by_state(rows), {"r": "完了"})
+        self.assertEqual(relay_stats(rows, {})["completed"], 1)

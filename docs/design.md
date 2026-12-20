@@ -14,7 +14,7 @@
 |系統|周期と一次資料|集計方法|
 |---|---|---|
 |A|1秒、OS の CPU 差分、メモリ余力・圧迫、Swap、GPU、温度、電力|直近10分のリングから1〜2秒ごとに表示。10秒ごとに観測秒数、時間加重和、ピーク、OS 圧迫秒を保存。閾値のある項目は閾値と超過秒を対で残す。GPU・温度・電力は非特権の低負荷な取得方法を先に試し、遅い項目は10秒周期で観測時刻を付ける。スリープと再起動をまたぐ差分を棄却。未対応センサーは個別欠測。|
-|B|60秒、Orca の agent-session-domain.db を読取専用、Gemini の queue-limits.json と requests/*/meta.json、Dot の mini.jsonl、Docker とディスク|lastTurn の open と直近 activity を照合し、古い open は確認不能。providerHandleChain 全世代で native ID を紐付ける。Gemini は暫定6枠と実設定、存続中の run を分離。Dot は original と依頼IDで対応し、進捗・質問・最終・配送を区別。時刻がない「本日完了」は欠測。|
+|B|60秒、Orca の agent-session-domain.db を読取専用、Gemini の review-queue.jsonl・枠設定・実行記録、Dot の mini.jsonl、Docker とディスク|lastTurn の open と直近 activity を照合し、古い open は確認不能。providerHandleChain 全世代で native ID を紐付ける。Gemini は取得から解放までの区間で計測。Dot は依頼と初回の最終応答を数える。|
 |C|5分、Codex sessions、Claude projects、Antigravity CLI の transcript_full.jsonl、Orca の orca-usage-readings.json|世代、mtime、サイズで変更を検出し、小分けで追読。週次枠とトークン明細は独立に取得。1社の欠測を他社へ波及させない。|
 |D|10分、spec-dock todo list --all-repositories --status open --json、対象ごとに gh pr list --state merged|期限超過は赤、今から24時間以内は黄、それ以遠は緑。期限なしを別記し、最古は期限なしも含む全 open の作成時刻基準と明記。全件へのリンクは同じホストの 47800/todos。PR は repo と番号で一意、統合日時順。明示的に紐づく場合のみ換算小計を付ける。部分取得時は対象外を明記。|
 
@@ -31,7 +31,7 @@ SQLite は単一 WAL。書込担当を1つにし、読取は短いスナップ�
 
 上段Aは各社の reset から7日逆算して横軸0〜7日、縦軸100→0%、左上から右下へ理想線。OpenAI 緑、Anthropic オレンジ（推定時は点線）、Antigravity 青。凡例とツールチップにリセットまでの日数。使用99〜100%も残す。窓内の微小な reset 時刻の揺れを吸収し、窓更新、欠測、逆行をまたがない。同じ窓の消費ポイント差 ÷ 経過秒 ÷ (100/604800) が速度針、1.0x が理想。同じ窓で15分以上の観測差を取り、観測不足なら針なし。上限に張り付いた100%の横ばいは飽和と明記し、速度ゼロを示さない。許容速度は残量ポイント ÷ 残日数。
 
-上段Bは Gemini 占有推移、Dot 依頼別状態、本人待ち。中段はホスト各項目から1h・24h・7d・30dの平均、ピーク、持続時間へ。稼働エージェントは稼働中小計と期間総額を分離。下段は $E とトークンを切り替える2円グラフ。各スライスから同じ明細の時系列・Issue一覧・キャッシュ率・$A と $E へ。計画値がある場合のみ実績と比較。直近PRから元PR・CI・Issueへ直接リンク。
+上段Bは Gemini 占有推移、Dot の依頼・完了数と帰属先、本人待ち。中段はホスト各項目から1h・24h・7d・30dの平均、ピーク、持続時間へ。稼働エージェントは稼働中小計と期間総額を分離。下段は $E とトークンを切り替える2円グラフ。各スライスから同じ明細の時系列・Issue一覧・キャッシュ率・$A と $E へ。計画値がある場合のみ実績と比較。直近PRから元PR・CI・Issueへ直接リンク。
 
 毎分、同一時点の UTF-8 JSON を同一ディレクトリで原子的に置換。目標1〜2KB、最大2048バイト。period、provider_windows（残量、速度倍率、許容速度、reset、観測時刻、出所）、ホスト余力と稼働枠、top_consumers（project × role × issue、$E、tokens）、overlap_pressure_seconds、human_tasks（総数、期限3区分、期限なし、最古秒）、recent_merged_prs、unknown_share、missing_share を含める。上位消費とPRを実バイト長で削り各省略数を残す。取得できなかったトークンの総数は推測しない。
 
@@ -52,3 +52,10 @@ SQLite は単一 WAL。書込担当を1つにし、読取は短いスナップ�
 |要約の縮約|直近7日の共通 period と個別窓を区別。固定欄に版、生成時刻、各系統の観測時刻、分母、省略数を含める。合成例では固定欄の概算1,062バイト、消費とPRを各4件入れて1,800バイト。件数固定はしない。日本語や引用符も含めて直列化後に測り、末尾の項目単位で削って再計測。必須欄だけで超過したら不完全なJSONを公開せず前回版の生成時刻を残す。|
 
 [契約情報の取得案](subscriptions.md) にプラン種別、公示価格、請求実額、更新日を区別する条件を記す。
+
+## 利用記録の読み方（2026-12-21）
+
+- Gemini の24時間の枠は ID ごとに [acquired, released) を取り、同時刻の変化をまとめる。上限到達秒には limits-history.jsonl の変更時刻と枠数を反映する。履歴のない区間とグラフの点線は現在の設定を使う。待ち・作業・解放の各平均は browser_wait、acquired、browser_done、released の隣り合う両端があり、終了が24時間内のもの。解放前は観測時点までとし、24時間より前から解放記録のないものは一部欠測とする。
+- 直近7日の requests 以下の meta.json の通常 run を対象とし、依頼単位の送信準備（armed_at）と実行単位の結果（result.json の sent）、error_code を分ける。復旧と dry_run は送信数に足さない。キュー ID と依頼 ID を時刻の近さで結び付けない。
+- Dot は mini.jsonl の original ごとの依頼と最初の最終応答を集計し、未完了数は滞留確認にだけ使う。reply_to のセッションを Orca の workspace または起動ディレクトリから既存の帰属規則で対応付ける。時刻がないため週次と待ち時間は不明。件数から労力・トークン・同時数を推定しない。
+- Anthropic は週次使用率の変化だけが記録されるため、同じ窓の観測間は直前値を使う。6時間以上たったら最大24時間の使用率差を同じ長さの理想消費量で割る。逆行時やリセット直後は速度なし。最終実測日時は更新しない。ほかのベンダーは従来の間隔を維持する。
