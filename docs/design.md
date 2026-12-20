@@ -14,8 +14,8 @@
 |系統|周期と一次資料|集計方法|
 |---|---|---|
 |A|1秒、OS の CPU 差分、メモリ余力・圧迫、Swap、GPU、温度、電力|直近10分のリングから1〜2秒ごとに表示。10秒ごとに観測秒数、時間加重和、ピーク、OS 圧迫秒を保存。閾値のある項目は閾値と超過秒を対で残す。GPU・温度・電力は非特権の低負荷な取得方法を先に試し、遅い項目は10秒周期で観測時刻を付ける。スリープと再起動をまたぐ差分を棄却。未対応センサーは個別欠測。|
-|B|30秒、Orca の agent-session-domain.db を読取専用、Gemini の queue-limits.json と requests/*/meta.json、Dot の mini.jsonl、Docker とディスク|lastTurn の open と直近 activity を照合し、古い open は確認不能。providerHandleChain 全世代で native ID を紐付ける。Gemini は暫定6枠と実設定、存続中の run を分離。Dot は original と依頼IDで対応し、進捗・質問・最終・配送を区別。時刻がない「本日完了」は欠測。|
-|C|3分、Codex sessions、Claude projects、Antigravity CLI の transcript_full.jsonl、Orca の orca-usage-readings.json|世代、mtime、サイズで変更を検出し、小分けで追読。週次枠とトークン明細は独立に取得。1社の欠測を他社へ波及させない。|
+|B|60秒、Orca の agent-session-domain.db を読取専用、Gemini の queue-limits.json と requests/*/meta.json、Dot の mini.jsonl、Docker とディスク|lastTurn の open と直近 activity を照合し、古い open は確認不能。providerHandleChain 全世代で native ID を紐付ける。Gemini は暫定6枠と実設定、存続中の run を分離。Dot は original と依頼IDで対応し、進捗・質問・最終・配送を区別。時刻がない「本日完了」は欠測。|
+|C|5分、Codex sessions、Claude projects、Antigravity CLI の transcript_full.jsonl、Orca の orca-usage-readings.json|世代、mtime、サイズで変更を検出し、小分けで追読。週次枠とトークン明細は独立に取得。1社の欠測を他社へ波及させない。|
 |D|10分、spec-dock todo list --all-repositories --status open --json、対象ごとに gh pr list --state merged|期限超過は赤、今から24時間以内は黄、それ以遠は緑。期限なしを別記し、最古は期限なしも含む全 open の作成時刻基準と明記。全件へのリンクは同じホストの 47800/todos。PR は repo と番号で一意、統合日時順。明示的に紐づく場合のみ換算小計を付ける。部分取得時は対象外を明記。|
 
 ### 同じ明細から画面と要約を作る

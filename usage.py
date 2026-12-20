@@ -3,7 +3,7 @@
 import json, re, time, sqlite3, hashlib
 from datetime import datetime
 from pathlib import Path
-from monitor import DB, ROOT
+from monitor import DB
 
 HOME = Path.home()
 ORCA = HOME / "Library/Application Support/orca"
@@ -276,7 +276,7 @@ def collect():
     init(db)
     db.execute("pragma cache_size=-2048")
     errors = []
-    fees = ROOT / "fees.json"
+    fees = HOME / ".config/resource-monitor/subscriptions.json"
     plans = json.loads(fees.read_text()) if fees.exists() else {}
     contracts = {}
     for vendor, base, pattern in [
@@ -320,6 +320,12 @@ def collect():
         )
         start = w["reset"] - WEEK if w["reset"] else now - WEEK
 
+        since = fee.get("renewal")
+        if since:
+            try:
+                since = stamp(since)
+            except (TypeError, ValueError):
+                since = None
         a, n, priced = db.execute(
             "select sum(a),count(*),count(a) from events where vendor=? and t>=? and t<?",
             (contract, start - WEEK, start),
@@ -327,7 +333,9 @@ def collect():
         L = w["L"] = (
             leverage(a, fee.get("monthly"))
             if n == priced
-            and fee.get("since", now) <= start - WEEK
+            and since is not None
+            and since <= start - WEEK
+            and not fee.get("pending")
             and w["reset"]
             and contract not in errors
             and fee.get("complete")
