@@ -18,7 +18,7 @@ def pressure():
 
 
 def slow():
-    values = dict(gpu=None, temp=None, watts=None)
+    values = dict(gpu=None, cpu_temp=None, temp=None, watts=None)
     if sys.platform != "darwin":
         return values
     from pathlib import Path
@@ -28,7 +28,13 @@ def slow():
     if path.exists():
         temp, power = c.c_float(float("nan")), c.c_float(float("nan"))
         dylib = c.CDLL(str(path))
-        dylib.sensors(c.byref(temp), c.byref(power))
+        if hasattr(dylib, "sensors_v2"):
+            mean = c.c_float(float("nan"))
+            dylib.sensors_v2(c.byref(temp), c.byref(power), c.byref(mean))
+            if math.isfinite(mean.value):
+                values["cpu_temp"] = round(mean.value, 1)
+        else:
+            dylib.sensors(c.byref(temp), c.byref(power))
         gpu = dylib.gpu_usage() if hasattr(dylib, "gpu_usage") else -1
         if gpu >= 0:
             values["gpu"] = gpu

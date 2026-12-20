@@ -4,6 +4,7 @@ import os, json, re, time, sqlite3, hashlib
 from datetime import datetime
 from pathlib import Path
 from monitor import DB
+import attribution
 from plans import cached_label, prices, resolve
 
 HOME = Path.home()
@@ -106,12 +107,14 @@ def init(db):
     db.executescript("""
     create table if not exists cursor(id text primary key,pos integer,ctx text);
     create table if not exists events(id text primary key,t integer,vendor text,sid text,project text,role text,issue text,model text,tokens integer,cache integer,a real,normal integer,short integer,long integer,output integer);
+    create index if not exists by_session on events(sid);
     create index if not exists by_time on events(t);
     create index if not exists by_contract_time on events(vendor,t);
     """)
 
 
-def ingest(db, path, vendor, contract=None):
+def ingest(db, path, vendor, contract=None, members=None):
+    members = members or {}
     contract = contract or vendor
     ident = hashlib.sha256(
         (str(path) + ":" + str(path.stat().st_ino)).encode()
@@ -119,10 +122,17 @@ def ingest(db, path, vendor, contract=None):
     pos, ctx = db.execute(
         "select pos,ctx from cursor where id=?", (ident,)
     ).fetchone() or (0, "{}")
-    if path.stat().st_size == pos:
-        return
-    if path.stat().st_size < pos:
+    size = path.stat().st_size
+    if size < pos:
         pos, ctx = 0, "{}"
+    if pos and '"classified"' not in ctx:
+        c = json.loads(ctx)
+        attribution.backfill(db, path, vendor, c, members)
+        c["classified"] = True
+        ctx = json.dumps(c)
+        db.execute("update cursor set ctx=? where id=?", (ctx, ident))
+    if size == pos:
+        return
     c = json.loads(ctx)
     with path.open("rb") as f, db:
         f.seek(pos)
@@ -160,6 +170,7 @@ def ingest(db, path, vendor, contract=None):
                         project=project(p["cwd"]),
                         branch=(p.get("git") or {}).get("branch", ""),
                     )
+                    attribution.classify(d, c, members)
                     continue
                 if typ == "turn_context":
                     c["model"] = p.get("model")
@@ -210,6 +221,7 @@ def ingest(db, path, vendor, contract=None):
                 elif vendor == "claude":
                     if typ != "assistant":
                         continue
+                    attribution.classify(d, c, members)
                     msg = d["message"]
                     u = msg["usage"]
                     if "project" not in c:
@@ -254,7 +266,7 @@ def ingest(db, path, vendor, contract=None):
                         contract,
                         c["sid"],
                         c.get("project", "unknown"),
-                        c.get("role", "unknown"),
+                        c.get("role") or c.get("fallback", "unknown"),
                         issue[0] if issue else "-",
                         c.get("model"),
                         sum(counts),
@@ -266,6 +278,7 @@ def ingest(db, path, vendor, contract=None):
                 )
             except (KeyError, ValueError, TypeError, AttributeError):
                 continue
+        c["classified"] = True
         c["branch"] = (re.search(r"iss-\d+", c.get("branch") or "") or [""])[0]
         db.execute(
             "insert or replace into cursor values(?,?,?)", (ident, pos, json.dumps(c))
@@ -299,6 +312,7 @@ def collect():
     plans = json.loads(fees.read_text()) if fees.exists() else {}
     contracts = {}
     labels = {}
+    registry = attribution.members()
     for vendor, base, pattern in [
         ("codex", ".codex/sessions", "*/*/*/*.jsonl"),
         ("claude", ".claude/projects", "*/**/*.jsonl"),
@@ -327,16 +341,19 @@ def collect():
                 if vendor == "antigravity"
                 else recent(folder, now - 2 * WEEK)
             )
-            for path in files:
+            for index, path in enumerate(files):
+                if index % 50 == 0:
+                    db.commit()
                 try:
                     if (
                         vendor != "antigravity"
                         or path.stat().st_mtime >= now - 2 * WEEK
                     ):
-                        ingest(db, path, vendor, contract)
+                        ingest(db, path, vendor, contract, registry)
                 except OSError:
                     if contract not in errors:
                         errors.append(contract)
+    db.commit()
     try:
         data = json.loads((ORCA / "orca-usage-readings.json").read_text())["series"]
     except (OSError, ValueError, KeyError):

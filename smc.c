@@ -1,6 +1,7 @@
 // Read-only AppleSMC float sensors on Apple silicon.
 #include <IOKit/IOKitLib.h>
 #include <stdint.h>
+#include <sys/sysctl.h>
 #include <string.h>
 #include <math.h>
 typedef struct {
@@ -30,7 +31,7 @@ static float read_key(io_connect_t port, const char *key) {
     return v;
 }
 
-void sensors(float *temp,float *power) {
+void sensors_v2(float *temp,float *power,float *mean) {
     io_service_t svc=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("AppleSMC"));
     if(!svc)return;
     io_connect_t port;
@@ -38,12 +39,40 @@ void sensors(float *temp,float *power) {
     IOObjectRelease(svc);
     if(result)return;
     *power=read_key(port,"PSTR");
-    const char *keys[]={"Tp01","Tp05","Tp09","Tp0D","Tp0H","Tp0L","Tp0P","Tp0T","Tp0X","Tp0b","Tp0f","Tp0j","Tp0n","Tp0r","Tp0v","Tp0z","Te05","Te0L","Te0P","Te0S","TC0P"};
-    for(unsigned i=0;i<sizeof(keys)/sizeof(*keys);i++) {
+    const char *legacy[]={"Tp01","Tp05","Tp09","Tp0D","Tp0H","Tp0L","Tp0P","Tp0T","Tp0X","Tp0b","Tp0f","Tp0j","Tp0n","Tp0r","Tp0v","Tp0z","Te05","Te0L","Te0P","Te0S","TC0P"};
+    // E/P sensor groups observed on this model. No extrapolation to other models.
+    const char *cpu[]={
+        "Te04","Te05","Te06","Te08","Te09","Te0A","Te0G","Te0H",
+        "Te0I","Te0R","Te0S","Te0T","Te0U","Te0V","Te0W","Te0X",
+        "TfC0","TfC1","Tp00","Tp01","Tp02","Tp04","Tp05","Tp06",
+        "Tp08","Tp09","Tp0A","Tp0C","Tp0D","Tp0E","Tp0U","Tp0V",
+        "Tp0W","Tp0X","Tp0Y","Tp0Z","Tp0a","Tp0b","Tp0c","Tp0d",
+        "Tp0e","Tp0f","Tp1A","Tp1B","Tp1C","Tp1E","Tp1F","Tp1G",
+        "Tp1Q","Tp1R","Tp1S","Tp3O","Tp3P","Tp3S","Tp3T","Tp3W",
+        "Tp3X",
+    };
+    char model[64]={0};
+    size_t size=sizeof(model);
+    int known=sysctlbyname("hw.model",model,&size,NULL,0)==0 && !strcmp(model,"Mac16,10");
+    const char **keys=known ? cpu : legacy;
+    unsigned count=(known ? sizeof(cpu) : sizeof(legacy))/sizeof(*keys);
+    float sum=0;
+    unsigned valid=0;
+    for(unsigned i=0;i<count;i++) {
         float v=read_key(port,keys[i]);
-        if(v>0 && v<140 && (isnan(*temp)||v>*temp))*temp=v;
+        if(v>0 && v<140) {
+            if(isnan(*temp)||v>*temp)*temp=v;
+            sum+=v;
+            valid++;
+        }
     }
+    if(known && valid)*mean=sum/valid;
     IOServiceClose(port);
+}
+
+void sensors(float *temp,float *power) {
+    float ignored=NAN;
+    sensors_v2(temp,power,&ignored);
 }
 
 #include <CoreFoundation/CoreFoundation.h>
