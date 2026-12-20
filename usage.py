@@ -4,6 +4,7 @@ import json, re, time, sqlite3, hashlib
 from datetime import datetime
 from pathlib import Path
 from monitor import DB
+from plans import detect, prices, resolve
 
 HOME = Path.home()
 ORCA = HOME / "Library/Application Support/orca"
@@ -279,6 +280,7 @@ def collect():
     fees = HOME / ".config/resource-monitor/subscriptions.json"
     plans = json.loads(fees.read_text()) if fees.exists() else {}
     contracts = {}
+    labels = {}
     for vendor, base, pattern in [
         ("codex", ".codex/sessions", "*/*/*/*.jsonl"),
         ("claude", ".claude/projects", "*/**/*.jsonl"),
@@ -294,6 +296,11 @@ def collect():
         for contract, fee in sources.items():
             contracts[contract] = vendor
             folder = Path(fee.get("root", HOME / base)).expanduser()
+            labels[contract] = (
+                detect(vendor, folder)
+                if fee.get("account", "default") == "default"
+                else None
+            )
             if not folder.is_dir():
                 errors.append(contract)
                 continue
@@ -320,33 +327,16 @@ def collect():
         )
         start = w["reset"] - WEEK if w["reset"] else now - WEEK
 
-        since = fee.get("renewal")
-        if since:
-            try:
-                since = stamp(since)
-            except (TypeError, ValueError):
-                since = None
-        a, n, priced = db.execute(
-            "select sum(a),count(*),count(a) from events where vendor=? and t>=? and t<?",
+        plan = labels.get(contract)
+        w["plan"], monthly, w["mismatch"] = resolve(
+            vendor, plan, fee, prices(vendor, plan)
+        )
+        a, missing = db.execute(
+            "select sum(a),count(*)-count(a) from events where vendor=? and t>=? and t<?",
             (contract, start - WEEK, start),
         ).fetchone()
-        L = w["L"] = (
-            leverage(a, fee.get("monthly"))
-            if n == priced
-            and since is not None
-            and since <= start - WEEK
-            and not fee.get("pending")
-            and w["reset"]
-            and contract not in errors
-            and fee.get("complete")
-            and any(
-                r and abs(r - start) <= 120 and t < start
-                for t, _, r in data.get(f"local|{vendor}|{account}|{name}", {}).get(
-                    "points", []
-                )
-            )
-            else None
-        )
+        L = w["L"] = leverage(a, monthly)
+        w["partial"] = bool(missing or contract in errors)
         for r in db.execute(
             "select sid,project,role,issue,t/3600*3600,sum(tokens),sum(cache),sum(a),count(*)-count(a) from events where vendor=? and t>=? group by 1,2,3,4,5",
             (contract, now - WEEK),
