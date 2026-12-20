@@ -95,3 +95,13 @@ class Test(unittest.TestCase):
             window([[10, 100, 604810], [1010, 100, 604810]], 1010)["speed"]
         )
         self.assertIsNone(window([[10, 40, 604810], [1010, 1, 605810]], 1010)["speed"])
+
+    def test_large_view_transfer(self):
+        import gzip
+
+        raw = b'{"key": "value"}' * 300
+        self.assertEqual(m.transfer(raw, "identity"), (raw, None))
+        body, encoding = m.transfer(raw, "gzip, deflate, br")
+        self.assertEqual(encoding, "gzip")
+        self.assertEqual(gzip.decompress(body), raw)
+        self.assertLess(len(body), len(raw))

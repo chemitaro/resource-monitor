@@ -1,0 +1,1039 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>リソース監視</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%231a56c4%27/%3E%3Cpath d=%27M7 22l6-7 5 4 7-9%27 fill=%27none%27 stroke=%27white%27 stroke-width=%273%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E">
+<style>
+/* Tokens follow the SpecDock dashboard shell (design d2 "D: business" of the SpecDock design system).
+   Series colors follow the validated dataviz reference order (the same values as --ds-series-*). */
+:root {
+  --ds-font-sans: "BIZ UDPGothic", -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif;
+  --ds-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --ds-topbar-h: 56px; --ds-gutter: clamp(12px, 3vw, 32px);
+  --ds-radius-s: 4px; --ds-radius: 6px; --ds-radius-l: 8px;
+  --ds-bg: #ffffff; --ds-bg-2: #f6f7f9; --ds-surface: #ffffff; --ds-surface-2: #f4f6f8; --ds-surface-3: #e7ebf0;
+  --ds-border: #dfe3e9; --ds-border-2: #848d9c;
+  --ds-text: #1c2230; --ds-text-2: #3a4353; --ds-muted: #5a6372; --ds-faint: #7d8696;
+  --ds-accent: #1a56c4; --ds-accent-strong: #1546a3; --ds-accent-soft: #eef3fd; --ds-accent-line: #c6d6f6; --ds-on-accent: #ffffff;
+  --ds-link: #1a56c4; --ds-focus: #1a56c4;
+  --ds-note: #1a56c4;  --ds-note-bg: #eef3fd;  --ds-note-line: #c6d6f6;  --ds-note-ink: #1546a3;
+  --ds-tip: #4a5466;   --ds-tip-bg: #f3f5f8;   --ds-tip-line: #d6dbe3;   --ds-tip-ink: #343c4a;
+  --ds-warn: #a87400;  --ds-warn-bg: #fff7e0;  --ds-warn-line: #f0d9a0;  --ds-warn-ink: #7a5300;
+  --ds-danger: #c21f4d; --ds-danger-bg: #fdeff3; --ds-danger-line: #f5c8d5; --ds-danger-ink: #a3173f;
+  --ds-ok: #0f8466;    --ds-ok-bg: #eaf7f2;    --ds-ok-line: #bfe5d6;    --ds-ok-ink: #0b6650;
+  --ds-shadow-s: 0 1px 2px rgb(16 24 40 / 5%);
+  --ds-shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 8px 24px -14px rgb(16 24 40 / 18%);
+  --ds-shadow-l: 0 24px 64px -20px rgb(16 24 40 / 32%);
+  --ds-chart-grid: #e6e9ee; --ds-chart-axis: #b9c0cb;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+  --s-other: #98a2b3;
+  --v-openai: var(--s3); --v-anthropic: var(--s2); --v-google: var(--s1);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ds-bg: #111318; --ds-bg-2: #15181e; --ds-surface: #171a21; --ds-surface-2: #1d212a; --ds-surface-3: #272c37;
+    --ds-border: #2b313c; --ds-border-2: #6f7889;
+    --ds-text: #e6e9ef; --ds-text-2: #c4cad5; --ds-muted: #98a1b2; --ds-faint: #7f889a;
+    --ds-accent: #7eaaff; --ds-accent-strong: #a9c4ff; --ds-accent-soft: rgb(126 170 255 / 12%); --ds-accent-line: rgb(126 170 255 / 32%); --ds-on-accent: #0b0d12;
+    --ds-link: #8fb4ff; --ds-focus: #8fb4ff;
+    --ds-note: #7eaaff;  --ds-note-bg: rgb(126 170 255 / 10%);  --ds-note-line: rgb(126 170 255 / 28%);  --ds-note-ink: #a9c4ff;
+    --ds-tip: #a3acbb;   --ds-tip-bg: rgb(163 172 187 / 9%);    --ds-tip-line: rgb(163 172 187 / 26%);    --ds-tip-ink: #d0d6df;
+    --ds-warn: #e0a83a;  --ds-warn-bg: rgb(224 168 58 / 10%);   --ds-warn-line: rgb(224 168 58 / 28%);   --ds-warn-ink: #f5c46b;
+    --ds-danger: #ff7a99; --ds-danger-bg: rgb(255 122 153 / 10%); --ds-danger-line: rgb(255 122 153 / 28%); --ds-danger-ink: #ffadc0;
+    --ds-ok: #4fd1a5;    --ds-ok-bg: rgb(79 209 165 / 9%);      --ds-ok-line: rgb(79 209 165 / 26%);      --ds-ok-ink: #7ddcbc;
+    --ds-shadow-s: 0 1px 2px rgb(0 0 0 / 40%); --ds-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px -16px rgb(0 0 0 / 70%); --ds-shadow-l: 0 30px 80px -20px rgb(0 0 0 / 80%);
+    --ds-chart-grid: #252a34; --ds-chart-axis: #4a5262;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s-other: #6f7889;
+  }
+}
+:root[data-theme="dark"] {
+  --ds-bg: #111318; --ds-bg-2: #15181e; --ds-surface: #171a21; --ds-surface-2: #1d212a; --ds-surface-3: #272c37;
+  --ds-border: #2b313c; --ds-border-2: #6f7889;
+  --ds-text: #e6e9ef; --ds-text-2: #c4cad5; --ds-muted: #98a1b2; --ds-faint: #7f889a;
+  --ds-accent: #7eaaff; --ds-accent-strong: #a9c4ff; --ds-accent-soft: rgb(126 170 255 / 12%); --ds-accent-line: rgb(126 170 255 / 32%); --ds-on-accent: #0b0d12;
+  --ds-link: #8fb4ff; --ds-focus: #8fb4ff;
+  --ds-note: #7eaaff;  --ds-note-bg: rgb(126 170 255 / 10%);  --ds-note-line: rgb(126 170 255 / 28%);  --ds-note-ink: #a9c4ff;
+  --ds-tip: #a3acbb;   --ds-tip-bg: rgb(163 172 187 / 9%);    --ds-tip-line: rgb(163 172 187 / 26%);    --ds-tip-ink: #d0d6df;
+  --ds-warn: #e0a83a;  --ds-warn-bg: rgb(224 168 58 / 10%);   --ds-warn-line: rgb(224 168 58 / 28%);   --ds-warn-ink: #f5c46b;
+  --ds-danger: #ff7a99; --ds-danger-bg: rgb(255 122 153 / 10%); --ds-danger-line: rgb(255 122 153 / 28%); --ds-danger-ink: #ffadc0;
+  --ds-ok: #4fd1a5;    --ds-ok-bg: rgb(79 209 165 / 9%);      --ds-ok-line: rgb(79 209 165 / 26%);      --ds-ok-ink: #7ddcbc;
+  --ds-shadow-s: 0 1px 2px rgb(0 0 0 / 40%); --ds-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px -16px rgb(0 0 0 / 70%); --ds-shadow-l: 0 30px 80px -20px rgb(0 0 0 / 80%);
+  --ds-chart-grid: #252a34; --ds-chart-axis: #4a5262;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --s-other: #6f7889;
+}
+[data-tone="ok"] { --tone: var(--ds-ok); --tone-bg: var(--ds-ok-bg); --tone-line: var(--ds-ok-line); --tone-ink: var(--ds-ok-ink); }
+[data-tone="warn"] { --tone: var(--ds-warn); --tone-bg: var(--ds-warn-bg); --tone-line: var(--ds-warn-line); --tone-ink: var(--ds-warn-ink); }
+[data-tone="danger"] { --tone: var(--ds-danger); --tone-bg: var(--ds-danger-bg); --tone-line: var(--ds-danger-line); --tone-ink: var(--ds-danger-ink); }
+[data-tone="note"] { --tone: var(--ds-note); --tone-bg: var(--ds-note-bg); --tone-line: var(--ds-note-line); --tone-ink: var(--ds-note-ink); }
+[data-tone="tip"] { --tone: var(--ds-tip); --tone-bg: var(--ds-tip-bg); --tone-line: var(--ds-tip-line); --tone-ink: var(--ds-tip-ink); }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; background: var(--ds-bg); color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+body { margin: 0; min-height: 100dvh; background: var(--ds-bg-2); color: var(--ds-text); font-family: var(--ds-font-sans); font-size: 14px; line-height: 1.6; letter-spacing: .01em; -webkit-font-smoothing: antialiased; line-break: strict; overflow-wrap: break-word; }
+button { font: inherit; color: inherit; }
+a { color: var(--ds-link); }
+:focus-visible { outline: 3px solid var(--ds-focus); outline-offset: 2px; border-radius: 4px; }
+.vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--ds-font-mono); font-size: .92em; }
+.muted { color: var(--ds-muted); }
+.small { font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* Top band (SpecDock .top) */
+.top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 12px; height: var(--ds-topbar-h); padding: 0 max(var(--ds-gutter), env(safe-area-inset-left)); border-bottom: 1px solid var(--ds-border); background: color-mix(in srgb, var(--ds-bg) 92%, transparent); -webkit-backdrop-filter: saturate(1.6) blur(14px); backdrop-filter: saturate(1.6) blur(14px); }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.brand__mark { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: var(--ds-accent); color: var(--ds-on-accent); font-size: 11px; font-weight: 700; }
+.top__right { margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.status { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--ds-border); border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--ds-muted); white-space: nowrap; }
+.status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ds-ok); }
+.status[data-state="stale"]::before { background: var(--ds-warn); }
+.status[data-state="error"] { color: var(--ds-danger-ink); border-color: var(--ds-danger-line); background: var(--ds-danger-bg); }
+.status[data-state="error"]::before { background: var(--ds-danger); }
+.iconbtn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--ds-border); border-radius: 9px; background: var(--ds-surface); color: var(--ds-text-2); cursor: pointer; }
+.iconbtn:hover { background: var(--ds-surface-2); }
+svg.ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Notices (SpecDock .notice) */
+.notices { display: grid; gap: 6px; padding: 8px max(var(--ds-gutter), env(safe-area-inset-left)); border-bottom: 1px solid var(--ds-border); background: var(--ds-bg-2); }
+.notices:empty { display: none; }
+.notice { --tone: var(--ds-warn); --tone-bg: var(--ds-warn-bg); --tone-line: var(--ds-warn-line); display: flex; gap: 10px; padding: 8px 12px; border: 1px solid var(--tone-line); border-left: 4px solid var(--tone); border-radius: var(--ds-radius); background: var(--tone-bg); font-size: 13px; }
+.notice[data-level="error"] { --tone: var(--ds-danger); --tone-bg: var(--ds-danger-bg); --tone-line: var(--ds-danger-line); }
+.notice[data-level="info"] { --tone: var(--ds-note); --tone-bg: var(--ds-note-bg); --tone-line: var(--ds-note-line); }
+
+/* Layout */
+main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(var(--ds-gutter), env(safe-area-inset-left)); display: grid; gap: 22px; }
+.band > h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0 0 10px; font-size: 15px; font-weight: 700; }
+.band > h2 .sub { font-size: 12px; font-weight: 500; color: var(--ds-muted); }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--min, 300px)), 1fr)); }
+.card { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-l); background: var(--ds-surface); box-shadow: var(--ds-shadow-s); }
+.card__head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.card__title { margin: 0; font-size: 14px; font-weight: 700; }
+.card__meta { margin-left: auto; font-size: 12px; color: var(--ds-muted); white-space: nowrap; }
+.more { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--ds-link); font-size: 13px; font-weight: 650; cursor: pointer; text-decoration: none; }
+.more:hover { text-decoration: underline; }
+.more::after { content: "›"; font-size: 15px; line-height: 1; }
+.badge { display: inline-flex; align-items: center; gap: .35em; padding: .08em .55em; border-radius: 4px; border: 1px solid var(--tone-line, var(--ds-border)); background: var(--tone-bg, var(--ds-surface-2)); color: var(--tone-ink, var(--ds-text-2)); font-size: 12px; font-weight: 700; line-height: 1.6; white-space: nowrap; }
+.badge::before { content: ""; display: var(--mark, none); width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
+.badge[data-tone] { --mark: inline-block; }
+.empty { margin: 0; padding: 14px 0; color: var(--ds-muted); font-size: 13px; }
+.big { font-size: 30px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.big small { font-size: 13px; font-weight: 600; color: var(--ds-muted); margin-left: 4px; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 0; font-size: 13px; }
+.kv dt { color: var(--ds-muted); }
+.kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.kv--stack { grid-template-columns: 1fr; gap: 0; }
+.kv--stack dd { margin-bottom: 6px; }
+.legend { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.legend li { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.sw { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--c); align-self: center; }
+.sw[data-dash] { background: repeating-linear-gradient(90deg, var(--c) 0 4px, transparent 4px 6px); height: 3px; width: 16px; border-radius: 0; }
+.legend .name { font-weight: 650; }
+.legend .vals { color: var(--ds-muted); font-variant-numeric: tabular-nums; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface-2); }
+.seg button { white-space: nowrap; border: 0; background: none; padding: 4px 12px; border-radius: 6px; font-size: 13px; font-weight: 650; color: var(--ds-muted); cursor: pointer; min-height: 32px; }
+.seg button[aria-pressed="true"] { background: var(--ds-surface); color: var(--ds-accent-strong); box-shadow: var(--ds-shadow-s); }
+.chart { display: block; width: 100%; height: auto; overflow: visible; }
+.gauge { max-width: 380px; margin: 0 auto; }
+.chart text { fill: var(--ds-muted); font-size: 11px; font-family: var(--ds-font-sans); }
+.chart .grid line { stroke: var(--ds-chart-grid); }
+.chart .axis { stroke: var(--ds-chart-axis); }
+.chart .ideal { stroke: var(--ds-border-2); stroke-dasharray: 5 4; stroke-width: 1.5; fill: none; }
+.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .peak { fill: none; stroke-width: 1; stroke-dasharray: 3 3; opacity: .8; }
+.chart .dot { stroke: var(--ds-surface); stroke-width: 2; }
+.chart .cross { stroke: var(--ds-border-2); stroke-width: 1; }
+.tip { position: fixed; z-index: 60; pointer-events: none; padding: 8px 10px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius); background: var(--ds-surface); box-shadow: var(--ds-shadow); font-size: 12px; line-height: 1.6; max-width: 280px; }
+.tip[hidden] { display: none; }
+.tip b { font-weight: 700; }
+
+/* Host tiles */
+.tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.tile { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-l); background: var(--ds-surface); text-align: left; cursor: pointer; min-width: 0; transition: border-color .15s, box-shadow .15s; }
+.tile:hover { border-color: var(--ds-accent-line); box-shadow: var(--ds-shadow); }
+.tile__label { font-size: 12px; color: var(--ds-muted); font-weight: 600; }
+.tile__value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.tile__value small { font-size: 12px; color: var(--ds-muted); font-weight: 600; margin-left: 2px; }
+.tile__spark { height: 28px; width: 100%; }
+.tile__spark polyline { fill: none; stroke: var(--ds-accent); stroke-width: 1.5; }
+.tile[data-tone] { border-color: var(--tone-line); background: var(--tone-bg); }
+
+/* Rows */
+.rows { display: grid; margin: 0; padding: 0; list-style: none; }
+.rows > li { display: flex; align-items: baseline; gap: 6px 10px; flex-wrap: wrap; padding: 7px 0; border-top: 1px solid var(--ds-border); font-size: 13px; min-width: 0; }
+.rows > li:first-child { border-top: 0; }
+.rows .grow { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.rows .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.table th, .table td { padding: 6px 8px; border-bottom: 1px solid var(--ds-border); text-align: left; vertical-align: top; }
+.table th { font-size: 12px; font-weight: 700; color: var(--ds-text-2); background: var(--ds-surface-2); white-space: nowrap; }
+.table td.r, .table th.r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.scroll { overflow-x: auto; }
+.donut-wrap { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.donut { width: 168px; height: 168px; flex: none; }
+.donut circle.seg-arc { fill: none; cursor: pointer; transition: opacity .15s; }
+.donut:hover circle.seg-arc { opacity: .55; }
+.donut circle.seg-arc:hover, .donut circle.seg-arc:focus-visible { opacity: 1; }
+.donut text { fill: var(--ds-text); font-family: var(--ds-font-sans); }
+.legend button { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 3px 4px; border: 0; border-radius: 4px; background: none; text-align: left; cursor: pointer; }
+.legend button:hover { background: var(--ds-surface-2); }
+.legend .pct { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ds-text-2); white-space: nowrap; }
+.stack { display: grid; gap: 8px; }
+
+/* Sheet (one level of detail) */
+dialog.sheet { width: min(920px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--ds-border); border-radius: 12px; background: var(--ds-surface); color: var(--ds-text); box-shadow: var(--ds-shadow-l); }
+dialog.sheet::backdrop { background: rgb(10 14 22 / 45%); }
+.sheet__head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--ds-border); background: var(--ds-surface); }
+.sheet__head h3 { margin: 0; font-size: 15px; }
+.sheet__head .iconbtn { margin-left: auto; }
+.sheet__body { display: grid; gap: 16px; padding: 14px 16px 20px; }
+.sheet__body h4 { margin: 0 0 6px; font-size: 13px; color: var(--ds-text-2); }
+html:has(dialog[open]) { overflow: hidden; }
+@media (max-width: 640px) {
+  .top { gap: 8px; }
+  .brand__name { display: none; }
+  .big { font-size: 26px; }
+  dialog.sheet { width: 100vw; max-width: 100vw; max-height: 92dvh; margin: auto 0 0; border-radius: 14px 14px 0 0; }
+  .sheet__body { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  .donut { width: 140px; height: 140px; }
+}
+footer { max-width: 1320px; margin: 0 auto; padding: 0 var(--ds-gutter) 32px; color: var(--ds-muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="brand"><span class="brand__mark" aria-hidden="true">RM</span><span class="brand__name">リソース監視</span></span>
+  <div class="top__right">
+    <span class="status" id="status" role="status" aria-live="polite">接続中</span>
+    <button class="iconbtn" id="theme" type="button" aria-label="表示の明暗を切り替える" title="表示の明暗を切り替える">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>
+    </button>
+  </div>
+</header>
+<div class="notices" id="notices" role="status" aria-live="polite"></div>
+<main id="main">
+  <section class="band" aria-labelledby="h-week">
+    <h2 id="h-week">週次の残量と消費速度 <span class="sub" id="week-sub"></span></h2>
+    <div class="grid" style="--min: 340px">
+      <article class="card" id="card-burn"></article>
+      <article class="card" id="card-speed"></article>
+    </div>
+  </section>
+  <section class="band" aria-labelledby="h-ext">
+    <h2 id="h-ext">外部の枠と本人待ち</h2>
+    <div class="grid" style="--min: 260px">
+      <article class="card" id="card-gemini"></article>
+      <article class="card" id="card-dot"></article>
+      <article class="card" id="card-human"></article>
+    </div>
+  </section>
+  <section class="band" aria-labelledby="h-host">
+    <h2 id="h-host">ホスト全体 <span class="sub">1秒ごと・直近60秒。項目を押すと1時間〜30日の推移</span></h2>
+    <div class="tiles" id="tiles"></div>
+  </section>
+  <section class="band" aria-labelledby="h-agents">
+    <h2 id="h-agents">稼働中のエージェント</h2>
+    <article class="card" id="card-agents"></article>
+  </section>
+  <section class="band" aria-labelledby="h-use">
+    <h2 id="h-use">使い道（直近7日） <span class="sub" id="use-sub"></span></h2>
+    <div class="stack">
+      <div class="seg" role="group" aria-label="円グラフの単位" id="unit"></div>
+      <div class="grid" style="--min: 340px">
+        <article class="card" id="card-role"></article>
+        <article class="card" id="card-repo"></article>
+      </div>
+    </div>
+  </section>
+  <section class="band" aria-labelledby="h-pr">
+    <h2 id="h-pr">直近のマージ済みPR</h2>
+    <article class="card" id="card-pr"></article>
+  </section>
+  <section class="band" aria-labelledby="h-stream">
+    <h2 id="h-stream">取得の状態</h2>
+    <div class="grid" style="--min: 220px" id="streams"></div>
+  </section>
+</main>
+<footer>$E は実績にもとづく想定額で、請求額・残枠・現金支出ではありません。$A は利用時点の標準単価による API 換算の参考額です。時刻は日本時間で表示します。</footer>
+<div class="tip" id="tip" hidden></div>
+<dialog class="sheet" id="sheet" aria-labelledby="sheet-title">
+  <div class="sheet__head"><h3 id="sheet-title"></h3>
+    <button class="iconbtn" type="button" id="sheet-close" aria-label="閉じる"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="sheet__body" id="sheet-body"></div>
+</dialog>
+<script>
+"use strict";
+(() => {
+const SVGNS = "http://www.w3.org/2000/svg";
+const WEEK = 604800, DAY = 86400;
+const $ = (id) => document.getElementById(id);
+
+// ---------- DOM helpers: every value goes through textContent or setAttribute ----------
+function build(node, attrs, kids) {
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "text") node.textContent = String(v);
+    else if (k === "on") for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
+    else if (k === "vars") for (const [name, val] of Object.entries(v)) node.style.setProperty(name, String(val));
+    else node.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return node;
+}
+const el = (tag, attrs, ...kids) => build(document.createElement(tag), attrs, kids);
+const sv = (tag, attrs, ...kids) => build(document.createElementNS(SVGNS, tag), attrs, kids);
+const fill = (node, ...kids) => { node.replaceChildren(); build(node, null, kids); return node; };
+
+// ---------- formatting ----------
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const JST = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const JSTS = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const when = (t) => isNum(t) ? JST.format(new Date(t * 1000)) : "—";
+const now = () => Math.floor(Date.now() / 1000);
+function dur(s) {
+  if (!isNum(s)) return "—";
+  s = Math.max(0, s);
+  if (s < 60) return `${Math.round(s)}秒`;
+  if (s < 3600) return `${Math.round(s / 60)}分`;
+  if (s < DAY) return `${(s / 3600).toFixed(s < 36000 ? 1 : 0)}時間`;
+  return `${(s / DAY).toFixed(1)}日`;
+}
+const ago = (t) => isNum(t) ? `${dur(now() - t)}前` : "未取得";
+function n(v, d = 0) { return isNum(v) ? v.toLocaleString("ja-JP", { maximumFractionDigits: d, minimumFractionDigits: d }) : "—"; }
+function tok(v) {
+  if (!isNum(v)) return "—";
+  if (v < 1e4) return n(v);
+  if (v < 1e8) return `${(v / 1e4).toFixed(v < 1e5 ? 1 : 0)}万`;
+  return `${(v / 1e8).toFixed(v < 1e9 ? 2 : 1)}億`;
+}
+function usd(v) {
+  if (!isNum(v)) return "—";
+  if (v > 0 && v < 0.01) return "<$0.01";
+  return "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+const pct = (v, d = 0) => isNum(v) ? `${v.toFixed(d)}%` : "—";
+
+// ---------- vendor identity (design.md: OpenAI green, Anthropic orange, Antigravity blue) ----------
+const VENDORS = {
+  codex: { name: "OpenAI", tool: "Codex", c: "var(--v-openai)" },
+  openai: { name: "OpenAI", tool: "Codex", c: "var(--v-openai)" },
+  claude: { name: "Anthropic", tool: "Claude", c: "var(--v-anthropic)" },
+  anthropic: { name: "Anthropic", tool: "Claude", c: "var(--v-anthropic)" },
+  antigravity: { name: "Antigravity", tool: "Gemini", c: "var(--v-google)" },
+  gemini: { name: "Antigravity", tool: "Gemini", c: "var(--v-google)" },
+};
+const vendorOf = (v) => VENDORS[String(v || "").toLowerCase()] || { name: String(v || "不明"), tool: "", c: "var(--s-other)" };
+const CATS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)", "var(--s7)"];
+const ROLE = { coordinate: "統括", specify: "仕様", implement: "実装", "final-quality-gate": "最終品質ゲート", "code-review": "コードレビュー", "spec-review": "仕様レビュー", unknown: "不明" };
+const roleName = (r) => ROLE[r] ? `${ROLE[r]}` : String(r);
+
+// ---------- state ----------
+let live = [], data = {}, unit = "tokens", liveOk = false, dataOk = null;
+const hist = new Map();
+
+async function get(path, ms = 8000) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(path, { cache: "no-store", signal: ctl.signal });
+    if (!r.ok) throw new Error(String(r.status));
+    return await r.json();
+  } finally { clearTimeout(timer); }
+}
+
+// ---------- money over usage rows: null is "not converted", never zero ----------
+function money(rows, key) {
+  let sum = 0, have = 0, lack = 0;
+  for (const r of rows) {
+    const v = r[key];
+    if (isNum(v)) { sum += v; have++; } else lack++;
+    if (key === "a" && v != null && r.missing > 0) lack++;
+  }
+  return { value: have ? sum : null, partial: have > 0 && lack > 0, none: have === 0 };
+}
+function moneyText(m) {
+  if (m.none) return "未確定";
+  return m.partial ? `${usd(m.value)}（換算済み小計）` : usd(m.value);
+}
+const sumTok = (rows) => rows.reduce((s, r) => s + (isNum(r.tokens) ? r.tokens : 0), 0);
+const sumCache = (rows) => rows.reduce((s, r) => s + (isNum(r.cache) ? r.cache : 0), 0);
+function cacheRate(rows) { const t = sumTok(rows); return t ? 100 * sumCache(rows) / t : null; }
+function issueNo(s) { const m = /^iss-(\d+)$/.exec(String(s || "")); return m ? Number(m[1]) : null; }
+const issueLabel = (s) => (s && s !== "-") ? String(s) : "Issueなし";
+
+function rowsOf() { const c = data.c; return c && Array.isArray(c.rows) ? c.rows : []; }
+function groupBy(rows, keyFn) {
+  const m = new Map();
+  for (const r of rows) { const k = keyFn(r); if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
+  return m;
+}
+
+// ---------- tooltip ----------
+const tip = $("tip");
+function showTip(ev, lines) {
+  fill(tip, lines.map((l, i) => i ? el("div", null, l) : el("b", null, l)));
+  tip.hidden = false;
+  const x = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8), y = Math.min(ev.clientY + 14, innerHeight - tip.offsetHeight - 8);
+  tip.style.left = `${Math.max(8, x)}px`; tip.style.top = `${Math.max(8, y)}px`;
+}
+const hideTip = () => { tip.hidden = true; };
+
+// ---------- generic line chart with gaps (one y axis) ----------
+function lineChart({ series, x0, x1, y0, y1, w = 640, h = 220, xTicks, yTicks, yFmt, xFmt, ideal, tipFor }) {
+  const m = { l: 44, r: 14, t: 10, b: 26 };
+  const X = (x) => m.l + (x - x0) / (x1 - x0 || 1) * (w - m.l - m.r);
+  const Y = (y) => m.t + (1 - (y - y0) / (y1 - y0 || 1)) * (h - m.t - m.b);
+  const svg = sv("svg", { class: "chart", viewBox: `0 0 ${w} ${h}`, role: "img" });
+  const g = sv("g", { class: "grid" });
+  for (const y of yTicks) { g.append(sv("line", { x1: m.l, x2: w - m.r, y1: Y(y), y2: Y(y) }), sv("text", { x: m.l - 6, y: Y(y) + 4, "text-anchor": "end", text: yFmt(y) })); }
+  for (const x of xTicks) g.append(sv("text", { x: X(x), y: h - 8, "text-anchor": "middle", text: xFmt(x) }));
+  svg.append(g, sv("line", { class: "axis", x1: m.l, x2: w - m.r, y1: h - m.b, y2: h - m.b }));
+  if (ideal) svg.append(sv("line", { class: "ideal", x1: X(ideal[0][0]), y1: Y(ideal[0][1]), x2: X(ideal[1][0]), y2: Y(ideal[1][1]) }));
+  for (const s of series) {
+    for (const part of s.parts) {
+      if (!part.length) continue;
+      const pts = part.map(([x, y]) => `${X(x).toFixed(1)},${Y(Math.min(y1, Math.max(y0, y))).toFixed(1)}`).join(" ");
+      if (part.length === 1) svg.append(sv("circle", { cx: X(part[0][0]), cy: Y(part[0][1]), r: 2.5, fill: s.color }));
+      else svg.append(sv("polyline", { class: s.cls || "line", points: pts, stroke: s.color, "stroke-dasharray": s.dash || null }));
+    }
+    if (s.end) svg.append(sv("circle", { class: "dot", cx: X(s.end[0]), cy: Y(s.end[1]), r: 4.5, fill: s.color }));
+  }
+  if (tipFor) {
+    const cross = sv("line", { class: "cross", y1: m.t, y2: h - m.b, visibility: "hidden" });
+    const hit = sv("rect", { x: m.l, y: m.t, width: w - m.l - m.r, height: h - m.t - m.b, fill: "transparent" });
+    svg.append(cross, hit);
+    const move = (ev) => {
+      const box = svg.getBoundingClientRect();
+      const px = (ev.clientX - box.left) / box.width * w;
+      const x = x0 + (px - m.l) / (w - m.l - m.r) * (x1 - x0);
+      const lines = tipFor(x);
+      if (!lines) { hideTip(); cross.setAttribute("visibility", "hidden"); return; }
+      cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
+      showTip(ev, lines);
+    };
+    hit.addEventListener("pointermove", move);
+    hit.addEventListener("pointerdown", move);
+    hit.addEventListener("pointerleave", () => { hideTip(); cross.setAttribute("visibility", "hidden"); });
+  }
+  return svg;
+}
+function nearest(points, x, maxDist) {
+  let best = null, d = Infinity;
+  for (const p of points) { const dd = Math.abs(p[0] - x); if (dd < d) { d = dd; best = p; } }
+  return d <= maxDist ? best : null;
+}
+
+// ---------- sheet (one level of detail) ----------
+const sheet = $("sheet");
+function openSheet(title, ...body) {
+  $("sheet-title").textContent = title;
+  fill($("sheet-body"), body);
+  if (!sheet.open) sheet.showModal();
+  $("sheet-body").scrollTop = 0;
+}
+$("sheet-close").addEventListener("click", () => sheet.close());
+sheet.addEventListener("click", (ev) => { if (ev.target === sheet) sheet.close(); });
+sheet.addEventListener("close", hideTip);
+// Charts are drawn at the pixel width they get, so 11px labels stay 11px on a phone.
+const widthOf = (node, pad = 34) => Math.max(280, Math.min(900, Math.round((node && node.clientWidth ? node.clientWidth : 640) - pad)));
+const sheetW = () => Math.max(280, Math.min(888, innerWidth - 24) - 34);
+const more = (label, fn) => el("button", { class: "more", type: "button", on: { click: fn } }, label);
+
+// ---------- usage tables (shared by details) ----------
+function usageTable(rows, keyFn, label, limit = 20) {
+  const groups = [...groupBy(rows, keyFn)].map(([k, rs]) => ({ k, rs, t: sumTok(rs) })).sort((a, b) => b.t - a.t);
+  if (!groups.length) return el("p", { class: "empty" }, "該当する利用はありません。");
+  const shown = groups.slice(0, limit);
+  return el("div", { class: "scroll" }, el("table", { class: "table" },
+    el("thead", null, el("tr", null, el("th", null, label), el("th", { class: "r" }, "トークン"), el("th", { class: "r" }, "キャッシュ率"), el("th", { class: "r" }, "$A"), el("th", { class: "r" }, "$E"))),
+    el("tbody", null, shown.map((g) => el("tr", null,
+      el("td", null, g.k),
+      el("td", { class: "r" }, tok(g.t)),
+      el("td", { class: "r" }, pct(cacheRate(g.rs))),
+      el("td", { class: "r" }, moneyText(money(g.rs, "a"))),
+      el("td", { class: "r" }, moneyText(money(g.rs, "e")))))),
+    groups.length > limit ? el("caption", { class: "small muted", style: "caption-side: bottom; text-align: left; padding-top: 6px" }, `ほか ${groups.length - limit} 件`) : null));
+}
+function hourlyBars(rows, w = sheetW(), h = 150) {
+  const end = Math.ceil(now() / 3600) * 3600, start = end - WEEK;
+  const by = new Map();
+  for (const r of rows) if (isNum(r.t) && r.t >= start) by.set(r.t, (by.get(r.t) || 0) + (r.tokens || 0));
+  const max = Math.max(1, ...by.values());
+  const m = { l: 44, r: 10, t: 8, b: 24 }, bw = (w - m.l - m.r) / 168;
+  const svg = sv("svg", { class: "chart", viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": "1時間ごとのトークン" });
+  const Y = (v) => m.t + (1 - v / max) * (h - m.t - m.b);
+  const g = sv("g", { class: "grid" });
+  for (const v of [0, max / 2, max]) g.append(sv("line", { x1: m.l, x2: w - m.r, y1: Y(v), y2: Y(v) }), sv("text", { x: m.l - 6, y: Y(v) + 4, "text-anchor": "end", text: tok(v) }));
+  for (let d = 0; d <= 7; d++) g.append(sv("text", { x: m.l + d * 24 * bw, y: h - 6, "text-anchor": "middle", text: d === 7 ? "今" : `-${7 - d}日` }));
+  svg.append(g);
+  for (const [t, v] of by) {
+    const i = (t - start) / 3600;
+    const bar = sv("rect", { x: m.l + i * bw + 0.5, y: Y(v), width: Math.max(1, bw - 1), height: Math.max(1, Y(0) - Y(v)), rx: Math.min(2, bw / 3), fill: "var(--s1)" });
+    bar.addEventListener("pointermove", (ev) => showTip(ev, [when(t), `${tok(v)} トークン`]));
+    bar.addEventListener("pointerleave", hideTip);
+    svg.append(bar);
+  }
+  return svg;
+}
+function usageDetail(title, rows, note) {
+  const a = money(rows, "a"), e = money(rows, "e");
+  openSheet(title,
+    note ? el("p", { class: "small muted", style: "margin:0" }, note) : null,
+    el("dl", { class: "kv" },
+      el("dt", null, "トークン"), el("dd", null, tok(sumTok(rows))),
+      el("dt", null, "キャッシュ読取率"), el("dd", null, pct(cacheRate(rows), 1)),
+      el("dt", null, "$A（API換算）"), el("dd", null, moneyText(a)),
+      el("dt", null, "$E（想定額）"), el("dd", null, e.none ? "未確定（倍率 L が未確定）" : moneyText(e))),
+    el("div", null, el("h4", null, "1時間ごとのトークン（直近7日）"), hourlyBars(rows)),
+    el("div", null, el("h4", null, "Issue別"), usageTable(rows, (r) => `${r.project} / ${issueLabel(r.issue)}`, "リポジトリ / Issue")),
+    el("div", null, el("h4", null, "ロール別"), usageTable(rows, (r) => roleName(r.role), "ロール")));
+}
+
+// ---------- A: weekly windows ----------
+function windowList() {
+  const c = data.c;
+  if (!c || !c.windows) return [];
+  const contractVendor = new Map(rowsOf().map((r) => [r.contract, r.vendor]));
+  const seen = new Map();
+  return Object.entries(c.windows).map(([contract, w]) => {
+    const vendor = contractVendor.get(contract) || contract;
+    const v = vendorOf(vendor);
+    const k = (seen.get(v.name) || 0); seen.set(v.name, k + 1);
+    return { contract, vendor, v, w: w || {}, dash: k > 0 || (w && w.estimated) ? "6 4" : null };
+  });
+}
+const saturated = (w) => isNum(w.remaining) && w.remaining <= 0;
+const planText = (w) => typeof w.plan === "string" && w.plan.trim() ? w.plan.trim() : null;
+function vendorName(v, w, contract) {
+  return [el("span", { class: "name" }, v.name + (contract && !VENDORS[contract] ? `（${contract}）` : "")),
+    planText(w) ? el("span", { class: "muted" }, planText(w)) : null,
+    w.mismatch === true ? el("span", { class: "badge", "data-tone": "warn", title: "設定ファイルのプランと観測したプランが一致しません" }, "設定と相違") : null];
+}
+function renderBurn() {
+  const card = $("card-burn"), list = windowList(), t = now();
+  const head = el("div", { class: "card__head" }, el("h3", { class: "card__title" }, "週次バーンダウン"), el("span", { class: "card__meta" }, "横軸 0〜7日・縦軸 残量"));
+  if (!list.length) return fill(card, head, el("p", { class: "empty" }, data.c === undefined ? "収集を待っています（5分ごと）。" : "週次の残量を取得できていません。"));
+  const series = list.map(({ v, w, dash }) => {
+    const pts = (w.points || []).filter((p) => isNum(p[0]) && isNum(p[1]) && isNum(w.reset)).map(([pt, left]) => [7 - (w.reset - pt) / DAY, left]);
+    const parts = []; let cur = [];
+    for (let i = 0; i < pts.length; i++) {
+      // Same rules as the backend: a gap over 7200 s or a reversal (remaining goes up) ends the line.
+      if (i && ((w.points[i][0] - w.points[i - 1][0]) > 7200 || pts[i][1] > pts[i - 1][1])) { parts.push(cur); cur = []; }
+      cur.push(pts[i]);
+    }
+    parts.push(cur);
+    return { color: v.c, dash, parts, end: pts.length && isNum(w.remaining) ? pts[pts.length - 1] : null, pts };
+  });
+  const chart = lineChart({
+    series, x0: 0, x1: 7, y0: 0, y1: 100, h: 230, w: widthOf(card),
+    xTicks: [0, 1, 2, 3, 4, 5, 6, 7], yTicks: [0, 25, 50, 75, 100],
+    xFmt: (x) => x === 0 ? "開始" : x === 7 ? "リセット" : `${x}日`, yFmt: (y) => `${y}%`,
+    ideal: [[0, 100], [7, 0]],
+    tipFor: (x) => {
+      if (x < 0 || x > 7) return null;
+      const lines = [`${x.toFixed(1)}日目`];
+      list.forEach(({ v, w }, i) => {
+        const p = nearest(series[i].pts, x, 0.25);
+        const days = isNum(w.reset) ? `リセットまで ${(Math.max(0, w.reset - now()) / DAY).toFixed(1)}日` : "リセット時刻 不明";
+        lines.push(`${v.name}: ${p ? `残 ${p[1].toFixed(1)}%` : "この時点の観測なし"} ・ ${days}`);
+      });
+      lines.push(`理想線: ${(100 - x / 7 * 100).toFixed(1)}%`);
+      return lines;
+    },
+  });
+  chart.setAttribute("aria-label", "週次の残量の推移。点線の対角線が理想。");
+  const legend = el("ul", { class: "legend" }, list.map(({ v, w, dash, contract }) => el("li", null,
+    el("span", { class: "sw", "data-dash": dash ? "1" : null, vars: { "--c": v.c } }),
+    vendorName(v, w, contract),
+    el("span", { class: "vals" },
+      isNum(w.remaining) ? `残 ${n(w.remaining, w.remaining % 1 ? 1 : 0)}%` : "残量 欠測",
+      " ・ ", isNum(w.reset) ? `リセットまで ${(Math.max(0, w.reset - t) / DAY).toFixed(1)}日` : "リセット時刻 不明",
+      saturated(w) ? " ・ 上限に到達（飽和）" : "",
+      w.partial === true ? " ・ 換算は部分額" : "",
+      isNum(w.asof) && t - w.asof > 3600 ? ` ・ 観測 ${ago(w.asof)}` : ""))));
+  fill(card, head, chart, legend, more("リポジトリ・ロール・時系列の内訳", () => burnDetail(list)));
+}
+function burnDetail(list) {
+  const rows = rowsOf();
+  openSheet("週次の内訳（契約別）", list.map(({ contract, v, w }) => {
+    const rs = rows.filter((r) => r.contract === contract);
+    return el("div", { class: "stack" },
+      el("h4", null, `${v.name}${v.tool ? `（${v.tool}）` : ""}`),
+      el("dl", { class: "kv" },
+        el("dt", null, "プラン"), el("dd", null, planText(w) || "未取得", w.mismatch === true ? [" ", el("span", { class: "badge", "data-tone": "warn" }, "設定と相違")] : null),
+        el("dt", null, "残量"), el("dd", null, isNum(w.remaining) ? `${n(w.remaining, 1)}%${saturated(w) ? "（上限に到達・飽和）" : ""}` : "欠測"),
+        el("dt", null, "速度"), el("dd", null, isNum(w.speed) ? `${n(w.speed, 2)}x（理想 1.0x）` : "針なし（同じ窓で15分以上の観測差がない）"),
+        el("dt", null, "許容速度"), el("dd", null, isNum(w.allowed_pct_day) ? `${n(w.allowed_pct_day, 1)}%/日` : "—"),
+        el("dt", null, "リセット"), el("dd", null, when(w.reset)),
+        el("dt", null, "観測"), el("dd", null, `${when(w.asof)}（${ago(w.asof)}）`),
+        el("dt", null, "倍率 L"), el("dd", null, isNum(w.L) ? `${n(w.L, 1)}倍` : "未確定（$E は出しません）"),
+        w.partial === true ? [el("dt", null, "換算"), el("dd", null, el("span", { class: "badge", "data-tone": "warn" }, "部分額"), " 未換算の利用を含む換算済み小計です")] : null,
+        el("dt", null, "出所"), el("dd", null, w.source || "—")),
+      usageTable(rs, (r) => `${r.project} / ${roleName(r.role)}`, "リポジトリ / ロール", 12),
+      hourlyBars(rs));
+  }), el("p", { class: "small muted", style: "margin:0" }, "線は同じ週次窓の観測を結び、2時間を超える観測の空白と、残量が増える逆行ではつなぎません。"));
+}
+function renderSpeed() {
+  const card = $("card-speed"), list = windowList();
+  const head = el("div", { class: "card__head" }, el("h3", { class: "card__title" }, "消費速度"), el("span", { class: "card__meta" }, "1.0x が理想の速さ"));
+  if (!list.length) return fill(card, head, el("p", { class: "empty" }, data.c === undefined ? "収集を待っています（5分ごと）。" : "速度を出す観測がありません。"));
+  const W = 360, H = 200, cx = 180, cy = 172, R = 140, MAX = 2.5;
+  const ang = (v) => Math.PI * (1 - Math.min(MAX, Math.max(0, v)) / MAX);
+  const P = (v, r) => [cx + r * Math.cos(ang(v)), cy - r * Math.sin(ang(v))];
+  const arc = (a, b, tone) => { const [x1, y1] = P(a, R), [x2, y2] = P(b, R); return sv("path", { d: `M${x1.toFixed(1)} ${y1.toFixed(1)}A${R} ${R} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`, fill: "none", stroke: `var(--ds-${tone})`, "stroke-width": 16, opacity: tone === "ok" ? 0.45 : 0.55 }); };
+  const svg = sv("svg", { class: "chart gauge", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "消費速度のメーター" },
+    arc(0, 0.98, "ok"), arc(1.02, 1.48, "warn"), arc(1.52, MAX, "danger"));
+  for (const [v, label] of [[0, "0x"], [1, "1.0x"], [1.5, "1.5x"], [2.5, "2.5x+"]]) {
+    const [x1, y1] = P(v, R - 12), [x2, y2] = P(v, R + 12), [tx, ty] = P(v, R + 24);
+    svg.append(sv("line", { x1, y1, x2, y2, stroke: "var(--ds-border-2)", "stroke-width": v === 1 ? 2 : 1 }), sv("text", { x: tx, y: ty + 4, "text-anchor": "middle", text: label }));
+  }
+  let clamped = 0;
+  for (const { v, w } of list) {
+    if (!isNum(w.speed) || saturated(w)) continue;
+    // Needles past the scale all sit on the end, so each one is drawn a little shorter to stay visible.
+    const [x, y] = P(w.speed, R - 22 - (w.speed >= MAX ? 16 * clamped++ : 0));
+    svg.append(sv("line", { x1: cx, y1: cy, x2: x, y2: y, stroke: "var(--ds-surface)", "stroke-width": 6, "stroke-linecap": "round" }),
+      sv("line", { x1: cx, y1: cy, x2: x, y2: y, stroke: v.c, "stroke-width": 3.5, "stroke-linecap": "round" }));
+  }
+  svg.append(sv("circle", { cx, cy, r: 6, fill: "var(--ds-text)" }));
+  const legend = el("ul", { class: "legend" }, list.map(({ v, w, dash, contract }) => el("li", null,
+    el("span", { class: "sw", "data-dash": dash ? "1" : null, vars: { "--c": v.c } }),
+    vendorName(v, w, contract),
+    el("span", { class: "vals" },
+      saturated(w) ? "上限に到達（飽和）・針なし" : isNum(w.speed) ? `${n(w.speed, 2)}x${w.speed > MAX ? "（目盛り外）" : ""}` : "針なし（観測不足）",
+      isNum(w.allowed_pct_day) ? ` ・ 許容 ${n(w.allowed_pct_day, 1)}%/日` : ""))));
+  fill(card, head, svg, legend, more("直近1時間・24時間の消費先", () => speedDetail(list)));
+}
+function speedDetail(list) {
+  const rows = rowsOf(), t = now();
+  openSheet("直近の消費先", el("p", { class: "small muted", style: "margin:0" }, "利用量は1時間単位の集計です。直近1時間は、いまの時間帯の開始からの値です。"),
+    [["直近1時間", 3600], ["直近24時間", DAY]].map(([label, span]) => {
+      const since = Math.floor((t - span) / 3600) * 3600;
+      const rs = rows.filter((r) => r.t >= since);
+      return el("div", null, el("h4", null, label), usageTable(rs, (r) => `${vendorOf(r.vendor).name} / ${r.project} / ${roleName(r.role)} / ${issueLabel(r.issue)}`, "契約 / リポジトリ / ロール / Issue", 12));
+    }));
+}
+
+// ---------- B: Gemini, Dot, human tasks ----------
+function cardHead(title, meta) { return el("div", { class: "card__head" }, el("h3", { class: "card__title" }, title), meta ? el("span", { class: "card__meta" }, meta) : null); }
+function renderGemini() {
+  const card = $("card-gemini"), b = data.b;
+  const head = cardHead("Gemini Web の枠", b ? `観測 ${ago(data.b_at)}` : null);
+  if (!b) return fill(card, head, el("p", { class: "empty" }, data.b === undefined ? "収集を待っています（1分ごと）。" : "取得に失敗しました。"));
+  const busy = b.busy, cap = b.capacity;
+  const tone = isNum(busy) && isNum(cap) && cap > 0 ? (busy >= cap ? "danger" : busy / cap >= 0.67 ? "warn" : "ok") : null;
+  fill(card, head,
+    el("div", { class: "big" }, isNum(busy) ? n(busy) : "—", el("small", null, ` / ${isNum(cap) ? n(cap) : "—"} 枠`)),
+    el("div", null, tone ? el("span", { class: "badge", "data-tone": tone }, tone === "danger" ? "満杯" : tone === "warn" ? "混雑" : "空きあり") : el("span", { class: "badge" }, "枠数 欠測")),
+    slotsChart(cap),
+    more("占有の推移と実行中の依頼", geminiDetail));
+}
+function slotParts(cap) {
+  const s = Array.isArray(data.slots) ? data.slots : [];
+  const diffs = s.slice(1).map((p, i) => p[0] - s[i][0]).sort((a, b) => a - b);
+  const limit = Math.max(180, 3 * (diffs[Math.floor(diffs.length / 2)] || 60));
+  const parts = []; let cur = [];
+  for (let i = 0; i < s.length; i++) {
+    const [t, v] = s[i];
+    if (!isNum(v) || (i && t - s[i - 1][0] > limit)) { if (cur.length) parts.push(cur); cur = []; }
+    if (isNum(v)) cur.push([t, v]);
+  }
+  if (cur.length) parts.push(cur);
+  return parts;
+}
+function slotsChart(cap, h = 90, w = widthOf($("card-gemini"))) {
+  const t = now(), parts = slotParts(cap);
+  if (!parts.length) return el("p", { class: "small muted", style: "margin:0" }, "24時間の占有推移はまだありません。");
+  const top = Math.max(isNum(cap) ? cap : 0, 1, ...parts.flat().map((p) => p[1]));
+  return lineChart({
+    series: [{ color: "var(--s1)", parts }], x0: t - DAY, x1: t, y0: 0, y1: top, h, w,
+    xTicks: [t - DAY, t - DAY / 2, t], yTicks: [0, top], xFmt: (x) => x === t ? "今" : `-${Math.round((t - x) / 3600)}時間`, yFmt: (y) => n(y),
+    tipFor: (x) => { const p = nearest(parts.flat(), x, 400); return p ? [when(p[0]), `占有 ${n(p[1])} 枠`] : null; },
+  });
+}
+function geminiDetail() {
+  const b = data.b || {};
+  const runs = Array.isArray(b.runs) ? b.runs : [];
+  openSheet("Gemini Web の枠", el("div", null, el("h4", null, "占有の推移（24時間）"), slotsChart(b.capacity, 160, sheetW())),
+    el("div", null, el("h4", null, `実行中の依頼（${runs.length}件）`),
+      runs.length ? el("ul", { class: "rows" }, runs.map((r) => el("li", null, el("span", { class: "mono" }, r.id), el("span", { class: "grow" }, r.kind || "種類不明"), el("span", { class: "end muted" }, r.started ? `開始 ${String(r.started)}` : "")))) : el("p", { class: "empty" }, "実行中の依頼はありません。")),
+    el("p", { class: "small muted", style: "margin:0" }, "枠数は queue-limits.json の設定値です。開始待ちの時間は計測しません。"));
+}
+const DOT_TONE = { "完了": "ok", "進行中": "note", "質問": "warn", "受付": "tip" };
+function renderDot() {
+  const card = $("card-dot"), b = data.b;
+  const head = cardHead("Dot の依頼", b ? `観測 ${ago(data.b_at)}` : null);
+  if (!b) return fill(card, head, el("p", { class: "empty" }, data.b === undefined ? "収集を待っています（1分ごと）。" : "取得に失敗しました。"));
+  const list = Array.isArray(b.dot) ? b.dot : null;
+  const counts = {};
+  for (const [, s] of list || []) counts[s] = (counts[s] || 0) + 1;
+  fill(card, head,
+    el("div", { class: "big" }, isNum(b.running) ? n(b.running) : "—", el("small", null, "件 未完了")),
+    el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" }, list ? Object.entries(counts).map(([s, c]) => el("span", { class: "badge", "data-tone": DOT_TONE[s] || "tip" }, `${s} ${c}`)) : el("span", { class: "badge" }, "依頼の記録 欠測"),
+      el("span", { class: "badge" }, isNum(b.completed) ? `本日完了 ${b.completed}` : "本日完了 欠測")),
+    list && list.length ? el("ul", { class: "rows" }, list.slice(0, 4).map(([id, s]) => el("li", null, el("span", { class: "mono" }, id), el("span", { class: "end" }, el("span", { class: "badge", "data-tone": DOT_TONE[s] || "tip" }, s))))) : null,
+    list && list.length > 4 ? more(`依頼別の状態（直近${list.length}件）`, dotDetail) : null);
+}
+function dotDetail() {
+  const list = (data.b && data.b.dot) || [];
+  openSheet("Dot の依頼別の状態", el("p", { class: "small muted", style: "margin:0" }, "新しい順。依頼IDの先頭8文字です。本日完了は時刻のない記録があるため欠測として扱います。"),
+    el("ul", { class: "rows" }, list.map(([id, s]) => el("li", null, el("span", { class: "mono" }, id), el("span", { class: "end" }, el("span", { class: "badge", "data-tone": DOT_TONE[s] || "tip" }, s))))));
+}
+function todosUrl() {
+  const u = new URL(location.href);
+  u.port = "47800"; u.pathname = "/todos"; u.search = ""; u.hash = "";
+  return u.href;
+}
+function renderHuman() {
+  const card = $("card-human"), d = data.d, hm = d && d.human;
+  const head = cardHead("本人待ち", d ? `観測 ${ago(data.d_at)}` : null);
+  const link = el("a", { class: "more", href: todosUrl(), target: "_blank", rel: "noopener" }, "SpecDock の全件一覧");
+  if (!hm) return fill(card, head, el("p", { class: "empty" }, data.d === undefined ? "収集を待っています（10分ごと）。" : "取得に失敗しました。"), link);
+  fill(card, head,
+    el("div", { class: "big" }, n(hm.total), el("small", null, "件"), el("small", null, ` ・ 最古 ${dur(hm.oldest_seconds)}`)),
+    el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" },
+      el("span", { class: "badge", "data-tone": "danger" }, `期限切れ ${n(hm.overdue)}`),
+      el("span", { class: "badge", "data-tone": "warn" }, `24時間以内 ${n(hm.soon)}`),
+      el("span", { class: "badge", "data-tone": "ok" }, `余裕あり ${n(hm.later)}`),
+      el("span", { class: "badge" }, `期限なし ${n(hm.undated)}`)),
+    el("p", { class: "small muted", style: "margin:0" }, "最古は期限なしを含む全件の作成時刻が基準です。",
+      hm.partial ? ` ${hm.partial}件のリポジトリを取得できず、対象外です。` : ""),
+    link);
+}
+
+// ---------- host tiles ----------
+const METRICS = [
+  { k: "cpu", label: "CPU", unit: "%", d: 0, fixed: [0, 100] },
+  { k: "gpu", label: "GPU", unit: "%", d: 0, fixed: [0, 100] },
+  { k: "free", label: "メモリ余力", unit: "GiB", d: 1 },
+  { k: "swap", label: "Swap 使用", unit: "GiB", d: 2 },
+  { k: "pressure", label: "メモリ圧迫", unit: "", d: 0, fixed: [0, 1] },
+  { k: "temp", label: "温度（SMC最高）", unit: "℃", d: 0 },
+  { k: "watts", label: "電力", unit: "W", d: 0 },
+];
+const tiles = new Map();
+function setupTiles() {
+  const box = $("tiles");
+  for (const m of METRICS) {
+    const value = el("span", { class: "tile__value" }, "—");
+    const spark = sv("svg", { class: "tile__spark", viewBox: "0 0 120 28", preserveAspectRatio: "none", "aria-hidden": "true" });
+    const btn = el("button", { class: "tile", type: "button", on: { click: () => historyDetail(m.k) } }, el("span", { class: "tile__label" }, m.label), value, spark);
+    tiles.set(m.k, { btn, value, spark, m });
+    box.append(btn);
+  }
+  for (const [k, label] of [["docker", "Docker コンテナ"], ["disk", "ディスク空き"]]) {
+    const value = el("span", { class: "tile__value" }, "—");
+    const div = el("div", { class: "tile", style: "cursor:default" }, el("span", { class: "tile__label" }, label), value, el("span", { class: "small muted", "data-at": k }, "1分ごと"));
+    tiles.set(k, { btn: div, value });
+    box.append(div);
+  }
+}
+function setValue(node, text, unitText) { fill(node, text, unitText ? el("small", null, unitText) : null); }
+function renderLive() {
+  const last = live[live.length - 1];
+  for (const m of METRICS) {
+    const t = tiles.get(m.k), v = last ? last[m.k] : null;
+    if (m.k === "pressure") setValue(t.value, v == null ? "欠測" : v ? "圧迫" : "通常");
+    else setValue(t.value, isNum(v) ? n(v, m.d) : "欠測", isNum(v) ? m.unit : "");
+    const tone = m.k === "pressure" && v ? "danger" : m.k === "cpu" && v >= 90 ? "warn" : null;
+    if (tone) t.btn.setAttribute("data-tone", tone); else t.btn.removeAttribute("data-tone");
+    t.btn.setAttribute("aria-label", `${m.label} ${t.value.textContent}。押すと推移を表示`);
+    const vals = live.map((r) => r[m.k]);
+    const nums = vals.filter(isNum);
+    const [lo, hi] = m.fixed || [Math.min(...nums), Math.max(...nums)];
+    const span = hi - lo || 1;
+    t.spark.replaceChildren();
+    let cur = [];
+    const flush = () => { if (cur.length > 1) t.spark.append(sv("polyline", { points: cur.join(" ") })); cur = []; };
+    vals.forEach((v, i) => {
+      if (!isNum(v)) return flush();
+      cur.push(`${(i / 59 * 120).toFixed(1)},${(26 - (v - lo) / span * 24).toFixed(1)}`);
+    });
+    flush();
+  }
+  const b = data.b || {};
+  setValue(tiles.get("docker").value, isNum(b.docker) ? n(b.docker) : "欠測", isNum(b.docker) ? "個" : "");
+  setValue(tiles.get("disk").value, isNum(b.disk) ? n(b.disk, 0) : "欠測", isNum(b.disk) ? "GiB" : "");
+  renderStatus();
+}
+function renderStatus() {
+  const st = $("status"), last = live[live.length - 1];
+  if (!liveOk && !last) { st.dataset.state = "error"; st.textContent = "接続できません"; return; }
+  const age = last ? now() - last.t : Infinity;
+  if (!liveOk || age > 5) { st.dataset.state = "stale"; st.textContent = last ? `遅延 ${dur(age)}` : "計測待ち"; return; }
+  st.dataset.state = "ok"; st.textContent = `${JSTS.format(new Date(last.t * 1000))} 更新`;
+}
+
+// ---------- host history (1 level) ----------
+const RANGES = [[1, "1時間"], [24, "24時間"], [168, "7日"], [720, "30日"]];
+async function loadHistory(hours) {
+  const c = hist.get(hours);
+  if (c && Date.now() - c.at < 60000) return c.rows;
+  const rows = await get(`/history/${hours}`, 15000);
+  hist.set(hours, { at: Date.now(), rows: Array.isArray(rows) ? rows : [] });
+  return hist.get(hours).rows;
+}
+async function historyDetail(key, hours = 24) {
+  const m = METRICS.find((x) => x.k === key);
+  const body = el("div", { class: "stack" }, el("p", { class: "empty" }, "読み込み中…"));
+  const metricSeg = el("div", { class: "seg", role: "group", "aria-label": "項目" }, METRICS.map((x) => el("button", { type: "button", "aria-pressed": String(x.k === key), on: { click: () => historyDetail(x.k, hours) } }, x.label)));
+  const rangeSeg = el("div", { class: "seg", role: "group", "aria-label": "期間" }, RANGES.map(([h, label]) => el("button", { type: "button", "aria-pressed": String(h === hours), on: { click: () => historyDetail(key, h) } }, label)));
+  openSheet(`${m.label}の推移`, el("div", { style: "display:flex;flex-wrap:wrap;gap:8px" }, rangeSeg), el("div", { class: "scroll" }, metricSeg), body);
+  let rows;
+  try { rows = await loadHistory(hours); } catch { return fill(body, el("p", { class: "empty" }, "履歴を取得できませんでした。")); }
+  const t1 = now(), t0 = t1 - hours * 3600;
+  const parts = [], peaks = []; let cur = [], curP = [];
+  let wsum = 0, wsec = 0, peak = null, seconds = 0, pressSec = 0;
+  for (const r of rows) {
+    const v = r[key], mx = r[key + "_max"];
+    if (r.gap || !isNum(v)) { if (cur.length) { parts.push(cur); peaks.push(curP); } cur = []; curP = []; if (r.gap) continue; }
+    seconds += isNum(r.seconds) ? r.seconds : 0;
+    pressSec += isNum(r.pressure_seconds) ? r.pressure_seconds : 0;
+    if (!isNum(v)) continue;
+    const s = isNum(r.seconds) ? r.seconds : 1;
+    wsum += v * s; wsec += s;
+    cur.push([r.t, v]);
+    if (isNum(mx)) { curP.push([r.t, mx]); peak = peak == null ? mx : Math.max(peak, mx); }
+  }
+  if (cur.length) { parts.push(cur); peaks.push(curP); }
+  const all = parts.flat().concat(peaks.flat());
+  if (!all.length) return fill(body, el("p", { class: "empty" }, "この期間の観測はありません（欠測は0として描きません）。"));
+  let [lo, hi] = m.fixed || [Math.min(...all.map((p) => p[1])), Math.max(...all.map((p) => p[1]))];
+  if (!m.fixed) { const pad = (hi - lo) * 0.1 || 1; lo = Math.max(0, lo - pad); hi += pad; }
+  const xt = [0, 0.25, 0.5, 0.75, 1].map((f) => t0 + f * (t1 - t0));
+  const fmtX = (x) => hours <= 24 ? new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit" }).format(new Date(x * 1000)) : new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric" }).format(new Date(x * 1000));
+  const fmtV = (v) => key === "pressure" ? pct(v * 100) : `${n(v, m.d)}${m.unit}`;
+  const flat = parts.flat();
+  const chart = lineChart({
+    series: [{ color: "var(--s1)", parts }, { color: "var(--s1)", parts: peaks, cls: "peak" }],
+    x0: t0, x1: t1, y0: lo, y1: hi, h: 240, w: sheetW(), xTicks: xt, yTicks: [lo, (lo + hi) / 2, hi], xFmt: fmtX, yFmt: (y) => key === "pressure" ? pct(y * 100) : n(y, m.d > 0 && hi - lo < 10 ? 1 : 0),
+    tipFor: (x) => {
+      const step = (t1 - t0) / 400;
+      const p = nearest(flat, x, Math.max(30, step * 2));
+      if (!p) return null;
+      const pk = nearest(peaks.flat(), p[0], 1);
+      return [when(p[0]), `平均 ${fmtV(p[1])}`, pk ? `ピーク ${fmtV(pk[1])}` : null].filter(Boolean);
+    },
+  });
+  chart.setAttribute("aria-label", `${m.label}の推移。実線が区間平均、点線が区間ピーク。途切れは欠測。`);
+  fill(body, chart,
+    el("ul", { class: "legend", style: "grid-auto-flow:column;justify-content:start;gap:16px" },
+      el("li", null, el("span", { class: "sw", vars: { "--c": "var(--s1)" } }), "区間平均"),
+      el("li", null, el("span", { class: "sw", "data-dash": "1", vars: { "--c": "var(--s1)" } }), "区間ピーク"),
+      el("li", { class: "muted" }, "途切れ＝欠測")),
+    el("dl", { class: "kv" },
+      el("dt", null, "平均（時間加重）"), el("dd", null, wsec ? fmtV(wsum / wsec) : "—"),
+      el("dt", null, key === "free" ? "ピーク（最大の余力）" : "ピーク"), el("dd", null, isNum(peak) ? fmtV(peak) : "—"),
+      el("dt", null, "メモリ圧迫の持続"), el("dd", null, dur(pressSec)),
+      el("dt", null, "観測した時間"), el("dd", null, `${dur(seconds)} / ${dur(hours * 3600)}（${pct(100 * seconds / (hours * 3600))}）`)));
+}
+
+// ---------- running agents ----------
+function renderAgents() {
+  const card = $("card-agents"), b = data.b;
+  const head = cardHead("稼働中", b ? `観測 ${ago(data.b_at)}` : null);
+  if (!b) return fill(card, head, el("p", { class: "empty" }, data.b === undefined ? "収集を待っています（1分ごと）。" : "取得に失敗しました。"));
+  if (!Array.isArray(b.agents)) return fill(card, head, el("p", { class: "empty" }, "稼働状況を確認できません（欠測）。"));
+  const bySid = groupBy(rowsOf(), (r) => r.sid);
+  const items = b.agents.map((a) => {
+    const ids = Array.isArray(a.ids) ? a.ids : [];
+    const all = ids.flatMap((id) => bySid.get(id) || []);
+    const since = isNum(a.started) ? Math.floor(a.started / 3600) * 3600 : Infinity;
+    const recent = all.filter((r) => r.t >= since);
+    const lastRow = all.reduce((p, r) => (!p || r.t > p.t ? r : p), null);
+    return { a, all, recent, lastRow };
+  });
+  const runRows = items.flatMap((x) => x.recent);
+  const allRows = rowsOf();
+  fill(card, head,
+    el("div", { class: "grid", style: "--min: 200px; gap: 10px" },
+      el("div", null, el("div", { class: "small muted" }, "稼働中"), el("div", { class: "big" }, n(b.agents.length), el("small", null, "体"), b.unconfirmed ? el("small", null, ` ・ 確認不能 ${b.unconfirmed}`) : null)),
+      el("div", null, el("div", { class: "small muted" }, "稼働中の小計（開始の時間帯から）"), el("div", { class: "num", style: "font-weight:700;font-size:16px" }, `${tok(sumTok(runRows))} トークン`), el("div", { class: "small" }, `$E ${moneyText(money(runRows, "e"))} ・ $A ${moneyText(money(runRows, "a"))}`)),
+      el("div", null, el("div", { class: "small muted" }, "期間の総額（直近7日・全体）"), el("div", { class: "num", style: "font-weight:700;font-size:16px" }, `${tok(sumTok(allRows))} トークン`), el("div", { class: "small" }, `$E ${moneyText(money(allRows, "e"))} ・ $A ${moneyText(money(allRows, "a"))}`))),
+    items.length ? el("ul", { class: "rows" }, items.map(({ a, recent, lastRow, all }) => {
+      const v = vendorOf(a.vendor);
+      return el("li", null,
+        el("span", { class: "sw", vars: { "--c": v.c } }),
+        el("span", { class: "grow" }, el("b", null, a.project || "unknown"), " ",
+          el("span", { class: "muted" }, [v.tool || v.name, lastRow ? roleName(lastRow.role) : null, lastRow && lastRow.issue !== "-" ? lastRow.issue : null].filter(Boolean).join(" / ")),
+          " ", el("span", { class: "small muted" }, isNum(a.started) ? `${dur(now() - a.started)}経過` : "")),
+        el("span", { class: "end" }, all.length ? `${tok(sumTok(recent))} ・ $E ${moneyText(money(recent, "e"))}` : el("span", { class: "muted small" }, "利用記録と未照合")),
+        all.length ? more("詳細", () => usageDetail(`${a.project || "unknown"} のセッション`, all, "このセッションの直近7日の利用です（稼働開始前を含みます）。")) : null);
+    })) : el("p", { class: "empty" }, "いま稼働中のエージェントはありません。"));
+}
+
+// ---------- pies ----------
+function setupUnit() {
+  fill($("unit"), [["tokens", "トークン"], ["e", "$E 想定額"]].map(([k, label]) => el("button", { type: "button", "aria-pressed": String(unit === k), on: { click: () => { unit = k; setupUnit(); renderPies(); } } }, label)));
+}
+function colorMap(groups) {
+  const order = [...groups].filter(([k]) => k !== "unknown").sort((a, b) => sumTok(b[1]) - sumTok(a[1])).map(([k]) => k);
+  const m = new Map(order.slice(0, CATS.length - 1).map((k, i) => [k, CATS[i]]));
+  m.set("unknown", "var(--s-other)");
+  return m;
+}
+function renderPies() {
+  const rows = rowsOf();
+  const e = money(rows, "e");
+  fill($("use-sub"), rows.length ? `${tok(sumTok(rows))} トークン・$E ${moneyText(e)}` : "");
+  pie($("card-role"), "ロール別", rows, (r) => r.role || "unknown", roleName);
+  pie($("card-repo"), "リポジトリ別", rows, (r) => r.project || "unknown", (k) => k === "unknown" ? "不明" : k);
+}
+function pie(card, title, rows, keyFn, nameFn) {
+  const head = cardHead(title, unit === "e" ? "$E" : "トークン");
+  if (!rows.length) return fill(card, head, el("p", { class: "empty" }, data.c === undefined ? "収集を待っています（5分ごと）。" : "直近7日の利用記録がありません。"));
+  const groups = groupBy(rows, keyFn), colors = colorMap(groups);
+  let slices = [...groups].map(([k, rs]) => {
+    const m = money(rs, "e");
+    return { k, rs, v: unit === "e" ? (m.value || 0) : sumTok(rs), m };
+  });
+  const lacking = unit === "e" ? slices.filter((s) => s.m.none || s.m.partial) : [];
+  slices = slices.filter((s) => s.v > 0).sort((a, b) => b.v - a.v);
+  if (unit === "e" && !slices.length) return fill(card, head, el("p", { class: "empty" }, "$E は未確定です。各契約の倍率 L が確定するまで、想定額は表示しません（トークンを選ぶと内訳を見られます）。"), el("p", { class: "small muted", style: "margin:0" }, `参考：$A ${moneyText(money(rows, "a"))}`));
+  const named = slices.filter((s) => colors.has(s.k) && s.k !== "unknown");
+  const rest = slices.filter((s) => !colors.has(s.k) || s.k === "unknown");
+  const shown = named.map((s) => ({ ...s, name: nameFn(s.k), c: colors.get(s.k) }));
+  const unknownSlice = rest.find((s) => s.k === "unknown");
+  const others = rest.filter((s) => s.k !== "unknown");
+  if (others.length) shown.push({ k: "__other", rs: others.flatMap((s) => s.rs), v: others.reduce((a, s) => a + s.v, 0), name: `その他（${others.length}）`, c: "var(--s-other)", other: true });
+  if (unknownSlice) shown.push({ ...unknownSlice, name: "不明", c: "var(--s-other)", dash: true });
+  const total = shown.reduce((a, s) => a + s.v, 0);
+  const R = 52, C = 2 * Math.PI * R, GAP = shown.length > 1 ? 2 : 0;
+  const svg = sv("svg", { class: "donut", viewBox: "0 0 140 140", role: "group", "aria-label": `${title}の円グラフ` });
+  let off = 0;
+  const open = (s) => usageDetail(`${title}：${s.name}`, s.rs, unit === "e" && s.m && s.m.partial ? "一部の利用は $E 未換算です。" : null);
+  const fmtV = (v) => unit === "e" ? usd(v) : tok(v);
+  for (const s of shown) {
+    const len = s.v / total * C;
+    const arc = sv("circle", { class: "seg-arc", cx: 70, cy: 70, r: R, stroke: s.c, "stroke-width": 22, "stroke-dasharray": `${Math.max(0.5, len - GAP).toFixed(2)} ${C.toFixed(2)}`, "stroke-dashoffset": (-off).toFixed(2), transform: "rotate(-90 70 70)", tabindex: "0", role: "button", "aria-label": `${s.name} ${fmtV(s.v)}（${pct(100 * s.v / total, 1)}）。押すと詳細` });
+    arc.addEventListener("click", () => open(s));
+    arc.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(s); } });
+    arc.addEventListener("pointermove", (ev) => showTip(ev, [s.name, `${fmtV(s.v)}（${pct(100 * s.v / total, 1)}）`]));
+    arc.addEventListener("pointerleave", hideTip);
+    svg.append(arc);
+    off += len;
+  }
+  svg.append(sv("text", { x: 70, y: 67, "text-anchor": "middle", "font-size": 15, "font-weight": 700, text: fmtV(total) }),
+    sv("text", { x: 70, y: 84, "text-anchor": "middle", "font-size": 10, fill: "var(--ds-muted)", text: unit === "e" ? (lacking.length ? "換算済み小計" : "合計") : "トークン" }));
+  const legend = el("ul", { class: "legend", style: "flex:1;min-width:180px" }, shown.map((s) => el("li", null, el("button", { type: "button", on: { click: () => open(s) } },
+    el("span", { class: "sw", "data-dash": s.dash ? "1" : null, vars: { "--c": s.c } }), el("span", { class: "name" }, s.name), el("span", { class: "pct" }, `${pct(100 * s.v / total, 1)} ・ ${fmtV(s.v)}`)))));
+  fill(card, head, el("div", { class: "donut-wrap" }, svg, legend),
+    unit === "e" && lacking.length ? el("p", { class: "small muted", style: "margin:0" }, `$E 未換算の利用を含む項目が ${lacking.length} 件あります。未換算分は0として数えず、円から除いています。`) : null);
+}
+
+// ---------- PRs ----------
+function renderPR() {
+  const card = $("card-pr"), d = data.d;
+  if (!d) return fill(card, el("p", { class: "empty" }, data.d === undefined ? "収集を待っています（10分ごと）。" : "取得に失敗しました。"));
+  const prs = Array.isArray(d.prs) ? d.prs : [];
+  const rows = rowsOf();
+  const head = cardHead(`${prs.length}件`, `${n(d.repositories)}リポジトリ・観測 ${ago(data.d_at)}`);
+  const safe = (repo) => /^[\w.-]+\/[\w.-]+$/.test(repo);
+  const items = prs.slice(0, 12).map((p) => {
+    const tail = String(p.repo).split("/").pop();
+    const nums = new Set((p.issues || []).filter(isNum));
+    const rs = nums.size ? rows.filter((r) => r.project === tail && nums.has(issueNo(r.issue))) : [];
+    const base = safe(p.repo) ? `https://github.com/${p.repo.split("/").map(encodeURIComponent).join("/")}/pull/${encodeURIComponent(p.number)}` : null;
+    return el("li", null,
+      el("span", { class: "grow" },
+        base ? el("a", { href: base, target: "_blank", rel: "noopener noreferrer" }, `${p.repo} #${p.number}`) : `${p.repo} #${p.number}`,
+        " ", base ? el("a", { class: "small", href: `${base}/checks`, target: "_blank", rel: "noopener noreferrer" }, "CI") : null,
+        " ", (p.issues || []).map((i) => el("span", { class: "badge", style: "margin-left:4px" }, `iss-${String(i).padStart(5, "0")}`))),
+      el("span", { class: "end" },
+        rs.length ? el("button", { class: "more", type: "button", on: { click: () => usageDetail(`${p.repo} #${p.number} の利用（直近7日）`, rs, "リポジトリ名の末尾と Issue 番号が一致した利用の小計です。7日より前の利用は含みません。") } }, `${tok(sumTok(rs))} ・ $E ${moneyText(money(rs, "e"))}`) : el("span", { class: "small muted" }, "紐づく利用なし"),
+        el("div", { class: "small muted" }, when(p.merged))));
+  });
+  fill(card, head, prs.length ? el("ul", { class: "rows" }, items) : el("p", { class: "empty" }, "直近のマージ済みPRはありません。"),
+    d.failed && d.failed.length ? el("p", { class: "small muted", style: "margin:0" }, `取得できなかったリポジトリ：${d.failed.join("、")}（対象外）`) : null);
+}
+
+// ---------- streams A–D and trial ----------
+function renderStreams() {
+  const last = live[live.length - 1];
+  const defs = [
+    ["A", "ホスト計測", 1, last ? last.t : null, null],
+    ["B", "稼働・外部の枠", 60, data.b_at, data.b === null ? "直近の取得に失敗" : null],
+    ["C", "トークン利用量", 300, data.c_at, data.c === null ? "直近の取得に失敗" : data.c && data.c.errors && data.c.errors.length ? `欠落：${data.c.errors.join("、")}` : null],
+    ["D", "本人待ち・PR", 600, data.d_at, data.d === null ? "直近の取得に失敗" : null],
+  ];
+  const cards = defs.map(([id, label, every, at, err]) => {
+    const age = isNum(at) ? now() - at : null;
+    const tone = err ? "danger" : age == null ? null : age > Math.max(10, every * 2.5) ? "warn" : "ok";
+    return el("article", { class: "card" },
+      cardHead(`${id}　${label}`, every === 1 ? "1秒ごと" : `${every / 60}分ごと`),
+      el("div", null, el("span", { class: "badge", "data-tone": tone }, tone === "ok" ? "正常" : tone === "warn" ? "遅延" : tone === "danger" ? "要確認" : "未取得")),
+      el("dl", { class: "kv" }, el("dt", null, "最終成功"), el("dd", null, isNum(at) ? `${when(at)}（${ago(at)}）` : "未取得")),
+      err ? el("p", { class: "small", style: "margin:0;color:var(--ds-danger-ink)" }, err) : null);
+  });
+  const tr = data.trial;
+  const judge = (v, limit) => isNum(v) ? (v <= limit ? "ok" : "danger") : null;
+  cards.push(el("article", { class: "card" }, cardHead("計測器の負荷", "直近24時間"),
+    tr ? el("dl", { class: "kv kv--stack" },
+      el("dt", null, "CPU（1コア基準）"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.cpu, 1) }, isNum(tr.cpu) ? `${n(tr.cpu, 2)}%` : "未測定"), " 目標 ≤1%"),
+      el("dt", null, "RSS ピーク"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.rss, 100) }, isNum(tr.rss) ? `${n(tr.rss, 1)} MiB` : "未測定"), " 目標 ≤100MiB"),
+      el("dt", null, "応答 p95"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.p95, 200) }, isNum(tr.p95) ? `${n(tr.p95, 1)} ms` : "未測定"), ` 目標 ≤200ms・${n(tr.views)}件`),
+      el("dt", null, "観測"), el("dd", null, `${dur(tr.seconds)}・${n(tr.samples)}標本`)) : el("p", { class: "empty" }, "未測定です。")));
+  fill($("streams"), cards);
+}
+
+// ---------- notices ----------
+function renderNotices() {
+  const list = [];
+  if (!liveOk) list.push(["error", "計測サーバーに接続できません。表示は最後に受け取った値です。"]);
+  if (dataOk === false) list.push(["error", "集計データ（/data）を取得できません。"]);
+  const c = data.c;
+  if (c && c.errors && c.errors.length) list.push(["warn", `利用量の取得元の一部が欠落しています：${c.errors.join("、")}。他の取得元の値はそのまま表示します。`]);
+  const hm = data.d && data.d.human;
+  if (hm && hm.overdue > 0) list.push(["warn", `期限切れの本人待ちが ${hm.overdue} 件あります。`]);
+  fill($("notices"), list.map(([lv, text]) => el("div", { class: "notice", "data-level": lv }, el("p", { style: "margin:0" }, text))));
+}
+
+function renderData() {
+  const parts = [renderBurn, renderSpeed, renderGemini, renderDot, renderHuman, renderAgents, renderPies, renderPR, renderStreams, renderNotices];
+  for (const f of parts) { try { f(); } catch (err) { console.error(f.name, err); } }
+  const c = data.c;
+  $("week-sub").textContent = c && isNum(data.c_at) ? `観測 ${ago(data.c_at)}` : "";
+}
+
+// ---------- theme (same contract as the SpecDock dashboard: data-theme overrides the OS) ----------
+const KEY = "resource-monitor-theme";
+try { const t = localStorage.getItem(KEY); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+$("theme").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  const next = dark ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem(KEY, next); } catch {}
+});
+
+// ---------- loops ----------
+async function tickLive() {
+  try { const r = await get("/live", 4000); live = Array.isArray(r) ? r : []; liveOk = true; }
+  catch { liveOk = false; }
+  renderLive();
+}
+async function tickData() {
+  try { const r = await get("/data", 15000); data = r && typeof r === "object" ? r : {}; dataOk = true; }
+  catch { dataOk = false; }
+  renderData();
+  renderLive();
+}
+setupTiles(); setupUnit(); renderData(); renderLive();
+tickLive(); tickData();
+let resizeTimer = 0, lastW = innerWidth;
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (Math.abs(innerWidth - lastW) > 40) { lastW = innerWidth; renderData(); } }, 250); });
+setInterval(() => { if (!document.hidden) tickLive(); }, 1000);
+setInterval(() => { if (!document.hidden) tickData(); }, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickLive(); tickData(); } });
+})();
+</script>
+</body>
+</html>

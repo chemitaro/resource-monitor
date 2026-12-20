@@ -127,6 +127,16 @@ def trial(db, now):
     )
 
 
+def transfer(body, accepted):
+    import gzip
+
+    if len(body) > 4096 and "gzip" in (
+        item.strip().lower() for item in accepted.split(",")
+    ):
+        return gzip.compress(body, compresslevel=1), "gzip"
+    return body, None
+
+
 def serve(host):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -155,7 +165,11 @@ def serve(host):
                 db.close()
             else:
                 return self.send_error(404)
+            body, encoding = transfer(body, self.headers.get("Accept-Encoding", ""))
             self.send_response(200)
+            self.send_header("Vary", "Accept-Encoding")
+            if encoding:
+                self.send_header("Content-Encoding", encoding)
             self.send_header(
                 "Content-Type",
                 ("text/html" if self.path == "/" else "application/json")
