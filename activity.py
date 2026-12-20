@@ -1,6 +1,8 @@
 """Read-only observations of open turns, slots and relay envelopes."""
 
-from collections import Counter
+from collections import Counter, defaultdict
+from datetime import datetime
+from http.client import HTTPConnection, HTTPException
 import json, sqlite3, subprocess, shutil, time
 import events, attribution
 from usage import HOME, ORCA, project
@@ -27,48 +29,106 @@ def relay_projects():
         db.close()
 
 
+def ordered_agents(entries):
+    """Apply orca-web orderAgents to the complete list, including cross-tree edges."""
+    first = {}
+    for i, (a, _) in enumerate(entries):
+        if a.get("id"):
+            first.setdefault(a["id"], i)
+    children = defaultdict(list)
+    linked = set()
+    for key, i in first.items():
+        parent = first.get((entries[i][0].get("parent") or {}).get("id"))
+        if parent is not None and parent != i:
+            children[parent].append(i)
+            linked.add(i)
+
+    def newest(i):
+        try:
+            return -datetime.fromisoformat(entries[i][0]["startedAt"]).timestamp()
+        except (ValueError, KeyError, TypeError):
+            return float("inf")
+
+    order = sorted(range(len(entries)), key=newest)
+    for i in order:
+        if i not in linked and i not in children:
+            yield i, 0
+    seen = set()
+    for root in order:
+        if root in linked or root not in children:
+            continue
+        stack = [(root, 0)]
+        while stack:
+            i, depth = stack.pop()
+            seen.add(i)
+            yield i, depth
+            stack.extend(
+                (child, depth + 1)
+                for child in reversed(sorted(children.get(i, []), key=newest))
+            )
+    for i in order:
+        if i in linked and i not in seen:
+            yield i, 0
+
+
 def activity_statuses(page):
-    """Keep Activity rows separate from the session DB's recent turn details."""
-    statuses = {}
-    missing = 0
-    unlisted = set()
-    partial = bool(page["truncated"] or page["hostScope"]["omittedHostIds"])
+    if (
+        page["schema"] != "orca-web.worktree-summary/v1"
+        or page["stale"]
+        or page["connection"]["state"] != "connected"
+    ):
+        raise ValueError("Orca summary unavailable")
+    registry = attribution.members()
+    entries = []
     for tree in page["worktrees"]:
-        for agent in tree["agents"]:
-            activity = agent.get("activity") or {}
-            key = agent.get("orcaSessionId") or agent.get("paneKey")
-            if activity.get("listed") is False:
-                if key:
-                    unlisted.add(key)
-                continue
-            if not key or activity.get("listed") is not True:
-                missing += 1
-                continue
-            status = activity.get("status")
-            if not isinstance(status, str) or not status:
-                status = None
-            if key in statuses and statuses[key] != status:
-                statuses[key] = None
-            else:
-                statuses[key] = status
-    missing += sum(v is None for v in statuses.values())
-    counts = Counter(v for v in statuses.values() if v is not None)
-    lookup = {key: dict(status=status, listed=True) for key, status in statuses.items()}
-    for key in unlisted:
-        lookup.setdefault(key, dict(status=None, listed=False))
-    return dict(counts=dict(counts), missing=missing, partial=partial), lookup
+        ctx = {}
+        path = tree.get("path")
+        attribution.classify({"cwd": path}, ctx, registry)
+        repo = (
+            ctx.get("project")
+            or (tree.get("project") or {}).get("name")
+            or (project(path) if path else "unknown")
+        )
+        entries.extend((a, repo) for a in tree["agents"])
+    rows = []
+    lookup = {}
+    counts = Counter()
+    running = 0
+    for i, depth in ordered_agents(entries):
+        agent, repo = entries[i]
+        mark = agent.get("mark")
+        if mark not in ("working", "blocked", "waiting", "done", "sleeping", "unknown"):
+            mark = "unknown"
+        running += int(mark == "working")
+        status = (
+            "monitoring"
+            if mark == "working" and agent.get("workingMode") == "monitoring"
+            else mark
+        )
+        counts[status] += 1
+        rows.append(
+            dict(
+                project=repo, vendor=agent.get("agentType"), status=status, depth=depth
+            )
+        )
+        key = agent.get("id") or ""
+        if key.startswith("chat:agent-session:"):
+            lookup[key.removeprefix("chat:agent-session:")] = dict(
+                status=status, project=repo
+            )
+    return dict(counts=dict(counts), running=running, rows=rows), lookup
 
 
 def read_activity():
-    raw = subprocess.check_output(
-        ["orca", "worktree", "ps", "--limit", "2000", "--json"],
-        stderr=subprocess.DEVNULL,
-        timeout=8,
-    )
-    page = json.loads(raw)
-    if not page["ok"]:
-        raise ValueError("Orca Activity unavailable")
-    return activity_statuses(page["result"])
+    connection = HTTPConnection("127.0.0.1", 8791, timeout=3)
+    try:
+        connection.request("GET", "/api/worktrees/summary")
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError("Orca summary unavailable")
+        return activity_statuses(json.load(response))
+    finally:
+        connection.close()
 
 
 def agents(now, statuses):
@@ -97,9 +157,10 @@ def agents(now, statuses):
                 ids.append(sid)
         live.append(
             dict(
-                **statuses.get(session, {"status": None}),
+                status=statuses.get(session, {}).get("status"),
                 vendor=vendor,
-                project=project((location or "").split("::")[-1]),
+                project=statuses.get(session, {}).get("project")
+                or project((location or "").split("::")[-1]),
                 ids=ids,
                 started=started // 1000,
             )
@@ -123,7 +184,7 @@ def collect(visible=True):
         result["orca"], statuses = read_activity() if visible else (None, {})
     except (
         OSError,
-        subprocess.SubprocessError,
+        HTTPException,
         KeyError,
         ValueError,
         TypeError,
