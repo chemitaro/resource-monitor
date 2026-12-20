@@ -32,7 +32,7 @@ class DashboardPage(unittest.TestCase):
     def test_reads_only_the_monitor_endpoints(self):
         self.assertEqual(
             set(re.findall(r"get\(`?\"?(/[a-z]+)", PAGE)),
-            {"/live", "/data", "/history"},
+            {"/live", "/data", "/history", "/agents"},
         )
         self.assertIn('u.port = "47800"; u.pathname = "/todos"', PAGE)
 
@@ -55,33 +55,65 @@ class Node {
 }
 class Text extends Node { constructor(t) { super("#text"); this._text = t; } }
 globalThis.Node = Node;
-const ids = {};
+const ids = {}, docOn = {}, intervals = [], fetched = [];
+const CFG = JSON.parse(process.argv[3] || "{}");
 globalThis.document = {
-  hidden: false, documentElement: { dataset: {} },
+  hidden: !!CFG.hidden, documentElement: { dataset: {} },
   getElementById: (id) => ids[id] || (ids[id] = new Node("div")),
   createElement: (t) => new Node(t), createElementNS: (_, t) => new Node(t), createTextNode: (t) => new Text(t),
-  addEventListener() {},
+  addEventListener(ev, fn) { docOn[ev] = fn; },
 };
-Object.assign(globalThis, { innerWidth: 1200, innerHeight: 800, addEventListener() {}, setInterval() {}, matchMedia: () => ({ matches: false }), localStorage: { getItem: () => null, setItem() {} }, location: { href: "http://example.test/" } });
+Object.assign(globalThis, { innerWidth: 1200, innerHeight: 800, addEventListener() {}, setInterval(fn, ms) { intervals.push([ms, fn]); }, matchMedia: () => ({ matches: false }), localStorage: { getItem: () => null, setItem() {} }, location: { href: "http://example.test/" } });
 const DATA = JSON.parse(process.argv[2]);
-globalThis.fetch = async (path) => ({ ok: true, json: async () => path === "/data" ? DATA : [] });
+// /agents answers are taken in order from CFG.agents: {body, delay} or {fail: true, delay}.
+const plan = Array.isArray(CFG.agents) ? CFG.agents.slice() : [];
+globalThis.fetch = async (path) => {
+  fetched.push(path);
+  if (path !== "/agents") return { ok: true, json: async () => path === "/data" ? DATA : [] };
+  const step = plan.shift();
+  if (!step) throw new Error("no answer");
+  await new Promise((res) => setTimeout(res, step.delay || 0));
+  if (step.fail) return { ok: false, status: 502, json: async () => ({}) };
+  return { ok: true, json: async () => step.body };
+};
 const src = require("fs").readFileSync(process.argv[1], "utf8");
 eval(src.slice(src.indexOf("<script>") + 8, src.lastIndexOf("</script>")));
+const cls = (n, c) => (n.attrs.class === c ? [n] : []).concat(n.kids.flatMap((k) => cls(k, c)));
+// Later steps: "click:<i>" presses row i's title, "tick" runs the 10-second timer, "hide" hides the page, "visible" fires the return-to-page handler.
+for (const [i, how] of (CFG.after || []).entries()) setTimeout(() => {
+  if (how.startsWith("click:")) { const b = cls(ids["card-orca"], "orow")[+how.slice(6)].kids.find((k) => k.tag === "button"); b.on.click(); }
+  else if (how === "hide") document.hidden = true;
+  else if (how === "visible") { document.hidden = false; docOn.visibilitychange(); }
+  else for (const [ms, fn] of intervals) if (ms === 10000) fn();
+}, 5 + i);
 setTimeout(() => {
   const polys = (n) => n.tag === "polyline" ? [n.attrs.points] : n.kids.flatMap(polys);
   const text = (id) => ids[id].textContent;
-  const open = (id) => { const b = ids[id].kids.find((k) => k.tag === "button" && k.on.click); if (!b) return ""; b.on.click(); return text("sheet-body"); };
-  console.log(JSON.stringify({ gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), agents: text("card-agents"),
+  const open = (id) => { const b = cls(ids[id], "more").find((k) => k.tag === "button" && k.on.click); if (!b) return ""; b.on.click(); return text("sheet-title") + "\n" + text("sheet-body"); };
+  console.log(JSON.stringify({ gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), orca: text("card-orca"), human: text("card-human"), speed: text("card-speed"),
+    extSub: text("ext-sub"), weekSub: text("week-sub"), humanLinks: cls(ids["card-human"], "more").filter((k) => k.tag === "a").map((k) => k.attrs.href),
+    orcaHead: cls(ids["card-orca"], "ohead").map((h) => h.kids.map((k) => k.textContent)),
+    orcaStale: cls(ids["card-orca"], "upd").map((u) => "data-stale" in u.attrs),
+    orcaRows: cls(ids["card-orca"], "orow").map((n) => { const mark = cls(n, "omark")[0];
+      return { depth: n.attrs["data-depth"] || null, dim: "data-dim" in n.attrs, st: mark.attrs["data-st"], text: n.kids.filter((k) => k.attrs.class !== "odet").map((k) => k.textContent).join(""),
+        logo: mark.kids[0].kids.map((p) => p.attrs.fill), badge: mark.kids.length > 1,
+        facts: cls(n, "orow__facts")[0].kids.map((k) => k.textContent), use: cls(n, "use").map((k) => [k.textContent, k.attrs.title]),
+        title: (({ tag, attrs }) => ({ tag, type: attrs.type, expanded: attrs["aria-expanded"], controls: attrs["aria-controls"], key: attrs["data-key"] || null }))(n.kids.find((k) => k.tag === "button")),
+        panel: cls(n, "odet").map((d) => ({ id: d.attrs.id, hidden: "hidden" in d.attrs, last: n.kids[n.kids.length - 1] === d,
+          items: Object.fromEntries(d.kids[0].kids.reduce((a, k, i, all) => k.tag === "dt" ? a.concat([[k.textContent, all[i + 1].textContent]]) : a, [])) }))[0] }; }),
+    orcaMore: cls(ids["card-orca"], "omore").map((n) => n.textContent),
+    agentFetches: fetched.filter((p) => p === "/agents").length,
+    intervalsMs: intervals.map(([ms]) => ms),
     burnLines: polys(ids["card-burn"]).length, burnPoly: polys(ids["card-burn"]), gemPoly: polys(ids["card-gemini"]),
     burnDots: (function f(n) { return (n.tag === "circle" && n.attrs.class === "dot" ? [n.attrs.cx] : []).concat(n.kids.flatMap(f)); })(ids["card-burn"]),
-    geminiSheet: open("card-gemini"), burnSheet: open("card-burn") }));
-}, 50);
+    geminiSheet: open("card-gemini"), burnSheet: open("card-burn"), dotSheet: open("card-dot"), humanSheet: open("card-human") }));
+}, CFG.wait || 50);
 """
 
 
-def render(data):
+def render(data, **cfg):
     out = subprocess.run(
-        ["node", "-e", SHIM, str(Path(__file__).resolve().parent / "index.html"), json.dumps(data)],
+        ["node", "-e", SHIM, str(Path(__file__).resolve().parent / "index.html"), json.dumps(data), json.dumps(cfg)],
         capture_output=True, text=True, timeout=30,
     )
     if out.returncode:
@@ -113,10 +145,10 @@ class SyntheticData(unittest.TestCase):
         r = render(self.base(gemini=g))
         self.assertIn("24時間の最大 3枠", r["gemini"])
         self.assertIn("一部欠測", r["gemini"])
-        self.assertIn("作業 5分", r["gemini"])
+        self.assertIn("作業の平均5分", r["geminiSheet"])
         self.assertIn("TIMEOUT 2", r["geminiSheet"])
         self.assertIn("本人の確認が必要", r["geminiSheet"])
-        self.assertIn("不明 1", r["gemini"])
+        self.assertIn("送信不明（実行数）1", r["geminiSheet"])
         # Step occupancy rebuilt from intervals reaches three overlapping requests.
         ys = {float(p.split(",")[1]) for p in r["gemPoly"][0].split()}
         self.assertEqual(len(ys), 4)
@@ -137,20 +169,20 @@ class SyntheticData(unittest.TestCase):
     def test_missing_gemini_counts_are_missing_and_kept_apart(self):
         g = {"peak": 0, "intervals": [], "attempts": None, "sent": None, "not_sent": 1, "unknown": None, "human": 0}
         r = render(self.base(gemini=g))
-        self.assertIn("送信の準備（7日・依頼数）欠測", r["gemini"])
-        self.assertIn("送信済み 欠測", r["gemini"])
-        self.assertNotIn("—", r["gemini"])
-        self.assertNotRegex(r["gemini"], r"送信済み \S+ / ")
         self.assertIn("送信の準備（依頼数）欠測", r["geminiSheet"])
+        self.assertIn("送信済み（実行数）欠測", r["geminiSheet"])
+        self.assertIn("未送信（実行数）1", r["geminiSheet"])
+        self.assertIn("本人の確認が必要0", r["geminiSheet"])
+        self.assertNotIn("—", r["gemini"])
 
     def test_relay_card(self):
         relay = {"requests": 12, "completed": 10, "open": 2, "week": False, "partial": False,
                  "products": [{"project": "alpha", "requests": 7, "completed": 6}]}
         r = render(self.base(relay=relay))
-        self.assertIn("週次 不明（relay のログに時刻なし", r["dot"])
-        self.assertIn("未完了の記録 2", r["dot"])
-        self.assertIn("alpha", r["dot"])
-        self.assertIn("処理時間・同時数・トークンは不明", r["dot"])
+        self.assertIn("週次 不明（relay のログに時刻なし", r["dotSheet"])
+        self.assertIn("未完了の記録2件", r["dotSheet"])
+        self.assertIn("alpha", r["dotSheet"])
+        self.assertIn("処理時間・同時数・トークンは不明", r["dotSheet"])
         relay["week"] = True
         self.assertIn("直近7日", render(self.base(relay=relay))["dot"])
 
@@ -158,7 +190,8 @@ class SyntheticData(unittest.TestCase):
         relay = {"requests": 3, "completed": 1, "open": 2, "week": False,
                  "products": [{"project": "unknown", "requests": 3, "completed": 1}]}
         r = render(self.base(relay=relay))
-        self.assertIn("プロジェクト未確定（unknown）", r["dot"])
+        self.assertIn("プロジェクト未確定（unknown）", r["dotSheet"])
+        self.assertNotIn("unknown", r["dot"])
 
     def test_carried_window_bridges_gaps_but_others_break(self):
         t = time.time()
@@ -171,7 +204,8 @@ class SyntheticData(unittest.TestCase):
         d = self.base()
         d["c"]["windows"] = {"anthropic": window(pts, True)}
         r = render(d)
-        self.assertIn("最新の実測", r["burn"])
+        self.assertIn("最新の実測", r["burnSheet"])
+        self.assertNotIn("最新の実測", r["burn"])
         # Steps (a held value, then a vertical drop) and a hold to now past the last real observation.
         xy = [tuple(map(float, p.split(","))) for p in r["burnPoly"][0].split()]
         self.assertEqual(len(xy), 2 * len(pts))
@@ -181,6 +215,287 @@ class SyntheticData(unittest.TestCase):
         self.assertAlmostEqual(xy[-2][0], float(r["burnDots"][0]), places=0)
         self.assertIn("最大24時間", r["burnSheet"])
 
+    def test_week_legend_is_one_line_per_contract_and_notes_are_in_the_detail(self):
+        t = time.time()
+        d = self.base()
+        w = window([[t - 3600, 60], [t - 600, 50]], True, remaining=0)
+        w.update(plan="Max 20x", partial=True, mismatch=True, asof=t - 7200)
+        d["c"]["windows"] = {"anthropic": w}
+        r = render(d)
+        legend = r["burn"][r["burn"].index("リセットAnthropic") + len("リセット"):]
+        self.assertEqual(legend, "AnthropicMax 20x残 0% ・ リセットまで 3.0日注記・内訳")
+        for note in ("飽和", "部分額", "据え置き", "観測", "設定と相違", "横軸"):
+            self.assertNotIn(note, r["burn"])
+            self.assertIn(note, r["burnSheet"])
+        self.assertNotIn("設定と相違", r["speed"])
+        self.assertTrue(r["weekSub"].startswith("観測 "))
+
+    def test_gemini_card_keeps_only_the_key_numbers(self):
+        t = time.time()
+        g = {"peak": 4, "limit_seconds": 120, "intervals": [[t - 600, None]], "wait": 12, "work": 300, "release": 5,
+             "attempts": 9, "sent": 7, "not_sent": 2, "unknown": 1, "human": 1, "requests": 8}
+        r = render(self.base(busy=6, gemini=g))
+        card = r["gemini"]
+        self.assertTrue(card.startswith("Gemini Web の枠6 / 6 枠24時間の最大 4枠上限到達 2分"), card)
+        for gone in ("段階", "送信", "開始待ち", "観測", "満杯"):
+            self.assertNotIn(gone, card.replace("段階・7日の内訳", ""))
+        sheet = r["geminiSheet"]
+        self.assertIn("使用中6 / 6 枠（満杯）", sheet)
+        self.assertIn("開始待ちの平均12秒", sheet)
+        self.assertIn("依頼（通常実行のあるもの）8", sheet)
+        self.assertIn("観測", sheet)
+        self.assertIn("観測 ", r["extSub"])
+
+    def test_dot_card_shows_counts_and_a_short_span_only(self):
+        relay = {"requests": 12, "completed": 10, "open": 2, "week": False, "partial": True,
+                 "products": [{"project": f"p{i}", "requests": 1, "completed": 1} for i in range(6)]}
+        r = render(self.base(relay=relay))
+        self.assertEqual(r["dot"], "Dot の依頼（relay）12件の依頼全記録完了 10未完了 2一部欠測プロダクト別・注記")
+        sheet = r["dotSheet"]
+        for i in range(6):
+            self.assertIn(f"p{i}", sheet)
+        self.assertIn("プロダクト別（6件）", sheet)
+        self.assertIn("記録の一部を読めず", sheet)
+        self.assertIn("週次 不明", sheet)
+        relay["products"] = []
+        r = render(self.base(relay=relay))
+        self.assertIn("プロダクト別の記録はありません", r["dotSheet"])
+
+    def test_human_card_shows_total_and_four_chips_and_keeps_the_specdock_link(self):
+        d = self.base()
+        d.update(d={"human": {"total": 9, "overdue": 1, "soon": 2, "later": 3, "undated": 3, "oldest_seconds": 3 * 86400, "partial": 2}},
+                 d_at=time.time() - 120)
+        r = render(d)
+        self.assertEqual(r["human"], "本人待ち9件期限切れ 124時間以内 2余裕あり 3期限なし 3一部欠測SpecDock の全件一覧詳細")
+        self.assertEqual(r["humanLinks"], ["http://example.test:47800/todos"])
+        sheet = r["humanSheet"]
+        self.assertIn("最古3.0日（期限なしを含む全件の作成時刻が基準）", sheet)
+        self.assertIn("2件のリポジトリを取得できず", sheet)
+        self.assertIn("SpecDock の全件一覧", sheet)
+        self.assertIn("本人待ち 2分前", r["extSub"])
+        r = render(self.base())
+        self.assertIn("収集を待っています", r["human"])
+        self.assertEqual(r["humanLinks"], ["http://example.test:47800/todos"])
+
+    def test_cards_carry_no_repeated_observation_time_or_standing_notes(self):
+        r = render(self.base(relay={"requests": 1, "completed": 1, "open": 0, "week": True}), agents=[{"body": self.agents_body()}])
+        for card in ("gemini", "dot", "human"):
+            self.assertNotIn("観測", r[card])
+        # Agent rows: the observation span stays in the closed details and the cost's title only.
+        for row in r["orcaRows"]:
+            self.assertNotIn("観測", row["text"])
+        self.assertNotIn("題名を押すと", r["orca"])
+        self.assertNotIn("ofoot", PAGE)
+
+    def test_pie_legend_wraps_long_names_inside_the_card(self):
+        self.assertIn(".legend .name { font-weight: 650; min-width: 0; overflow-wrap: anywhere; }", PAGE)
+        btn = PAGE[PAGE.index(".legend button {"):][:120]
+        self.assertIn("flex-wrap: wrap", btn)
+        self.assertIn("min-width: 0", btn)
+        self.assertIn('style: "flex:1 1 180px;min-width:0"', PAGE)
+
+    def agents_body(self, **o):
+        t = time.time()
+        rows = [
+            {"status": "done", "vendor": "claude", "name": "coordinate", "project": "alpha", "model": "claude-opus-5-5", "effort": "high",
+             "since": t - 7200, "depth": 0, "dim": False, "working": 2, "total": 3, "cost": {"tokens": 1500, "e": 0.5}},
+            {"status": "working", "vendor": "codex", "name": "implement", "project": "alpha", "model": "gpt-6.3-astra", "effort": None,
+             "since": t - 300, "depth": 1, "dim": False, "working": 0, "total": 0, "cost": {"tokens": 0, "e": 0}},
+            {"status": "monitoring", "vendor": "claude", "name": "review", "project": "alpha", "model": None, "effort": "low", "since": None,
+             "depth": 2, "dim": False, "working": 0, "total": 0, "cost": None, "more": 2},
+            {"status": "blocked", "vendor": "gemini", "name": "specify", "project": "beta", "model": "pro", "effort": "",
+             "since": t - 60, "depth": 0, "dim": True, "working": 0, "total": 0, "cost": {"tokens": 2000, "e": None}},
+            {"status": "waiting", "vendor": "antigravity", "name": "", "project": "beta", "since": t - 30, "depth": 0},
+            {"status": "live", "vendor": None, "name": "tabless", "project": "beta", "depth": 1, "cost": {"tokens": None, "e": 1.25}},
+            {"status": "zz-new", "vendor": "zz-new", "name": "odd", "project": None, "depth": 0, "cost": "bad"},
+        ]
+        body = {"at": t - 5, "stale": False, "running": 3, "rows": rows}
+        body.update(o)
+        return body
+
+    @staticmethod
+    def hms(t):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        return datetime.fromtimestamp(t, ZoneInfo("Asia/Tokyo")).strftime("%H:%M:%S")
+
+    def test_agents_heading_shows_running_groups_and_update_time(self):
+        body = self.agents_body()
+        r = render(self.base(), agents=[{"body": body}])
+        self.assertEqual(r["orcaHead"], [["稼働中", "3組", f"更新 {self.hms(body['at'])}"]])
+        self.assertEqual(r["orcaStale"], [False])
+        for old in ("トークン 合計", "利用の小計", "working ＋ monitoring", "一部取得"):
+            self.assertNotIn(old, r["orca"])
+
+    def test_agents_rows_follow_the_server_order_and_marks(self):
+        r = render(self.base(), agents=[{"body": self.agents_body()}])
+        rows = r["orcaRows"]
+        self.assertEqual([x["depth"] for x in rows], [None, "1", "2", None, None, "1", None])
+        self.assertEqual([x["st"] for x in rows], ["done", "working", "monitoring", "blocked", "waiting", "live", "unknown"])
+        # A done parent with dim=false stays full strength; only dim=true is faded.
+        self.assertEqual([x["dim"] for x in rows], [False, False, False, True, False, False, False])
+        self.assertEqual([x["badge"] for x in rows], [False, False, True, False, False, False, False])
+        self.assertEqual(rows[0]["logo"], ["#D97757"])  # Claude, reused from orca-web
+        self.assertEqual(rows[1]["logo"], ["currentColor"])  # Codex
+        self.assertEqual(rows[3]["logo"], ["#3186FF"])  # Gemini
+        self.assertEqual(rows[4]["logo"], ["#3587FF"])  # Antigravity
+        self.assertEqual(rows[5]["logo"], ["none"])  # no vendor: dashed circle
+        self.assertEqual(rows[6]["logo"], ["none", "currentColor"])  # other vendor
+        t = [x["text"] for x in rows]
+        self.assertTrue(t[0].startswith("完了coordinatealpha配下 2/3"), t[0])
+        self.assertEqual(rows[0]["facts"], ["2.0時間", "claude-opus-5-5", "high", "1,500 · $E $0.50"])
+        self.assertTrue(t[1].startswith("└作業中implement"), t[1])
+        self.assertNotIn("alpha", t[1])  # project only on the group's top row
+        self.assertNotIn("配下", t[1])
+        self.assertIn("5分", rows[1]["facts"])
+        self.assertIn("監視中review", t[2])
+        self.assertEqual(rows[2]["facts"][0], "—")
+        self.assertIn("許可待ちspecify", t[3])
+        self.assertIn("入力待ち名前なし", t[4])
+        self.assertIn("動作中tabless", t[5])
+        self.assertIn("不明odd", t[6])
+        self.assertEqual(r["orcaMore"], ["…ほか 2"])
+
+    def test_agents_rows_show_raw_model_effort_and_server_cost(self):
+        d = self.base()
+        d["c"] = None  # the row cost comes only from /agents, not from /data
+        r = render(d, agents=[{"body": self.agents_body()}])
+        facts = [x["facts"] for x in r["orcaRows"]]
+        # model and effort are Orca's raw values; each missing one is "—" on its own.
+        self.assertEqual([f[1:3] for f in facts], [
+            ["claude-opus-5-5", "high"], ["gpt-6.3-astra", "—"], ["—", "low"], ["pro", "—"], ["—", "—"], ["—", "—"], ["—", "—"]])
+        # Own cost since start: 0 stays 0, null (whole, tokens or e alone) is "—".
+        self.assertEqual([f[3] for f in facts], [
+            "1,500 · $E $0.50", "0 · $E $0.00", "—", "2,000 · $E —", "—", "— · $E $1.25", "—"])
+        self.assertIn("90日", r["orcaRows"][0]["use"][0][1])
+        for gone in ("詳しく", "直近7日", "未取得"):
+            self.assertNotIn(gone, r["orca"])
+        self.assertNotIn("<details", PAGE)
+        self.assertNotIn("r.ids", PAGE)
+        self.assertNotIn("rowsOf().filter((x) => ids", PAGE)
+
+    def detail_body(self):
+        body = self.agents_body()
+        rows = body["rows"]
+        for i, r in enumerate(rows):
+            r["key"] = f"k{i}"
+        rows[0].update(cost={"tokens": 1500, "e": 0.5, "normal": 300, "cache": 1100, "output": 100},
+                       hour={"tokens": 200, "e": 0.1}, groupCost={"tokens": 9000, "e": 3.0}, groupHour={"tokens": 0, "e": 0},
+                       issue="item 245", bot="CTO", role="coordinate", reason="承認待ち")
+        rows[1].update(hour=None, groupCost={"tokens": 1, "e": 1}, issue=None, bot="", role=None, reason=None)
+        return body
+
+    def test_agents_title_is_a_button_that_opens_details_right_below(self):
+        r = render(self.base(), agents=[{"body": self.detail_body()}])
+        rows = r["orcaRows"]
+        for x in rows:
+            # A native <button>, so click, tap, Enter and Space all toggle; closed by default.
+            self.assertEqual((x["title"]["tag"], x["title"]["type"], x["title"]["expanded"]), ("button", "button", "false"))
+            self.assertEqual(x["title"]["controls"], x["panel"]["id"])
+            self.assertTrue(x["panel"]["hidden"])
+            self.assertTrue(x["panel"]["last"])  # inside the row, right below it
+        self.assertEqual(len({x["panel"]["id"] for x in rows}), len(rows))
+        self.assertEqual(rows[0]["title"]["key"], "k0")
+        self.assertTrue(rows[0]["text"].startswith("完了coordinatealpha配下 2/3"))
+        lead, child = rows[0]["panel"]["items"], rows[1]["panel"]["items"]
+        self.assertEqual(lead, {
+            "本人の累計": "1,500 · $E $0.50（起動から・観測分・最大90日）", "本人の直近60分": "200 · $E $0.10",
+            "組の合計": "9,000 · $E $3.00（統括＋配下・照合分）", "組の直近60分": "0 · $E $0.00",
+            "トークンの内訳": "入力 300・キャッシュ 1,100・出力 100", "project": "alpha",
+            "Issue": "item 245", "Bot": "CTO", "役割": "coordinate", "待ちの理由": "承認待ち"})
+        # The group's totals only on a coordinator's row; missing values are "—", 0 stays 0.
+        self.assertNotIn("組の合計", child)
+        self.assertNotIn("組の直近60分", child)
+        self.assertEqual([child[k] for k in ("本人の直近60分", "トークンの内訳", "Issue", "Bot", "役割", "待ちの理由")],
+                         ["—", "入力 —・キャッシュ —・出力 —", "—", "—", "—", "—"])
+        self.assertEqual(rows[2]["panel"]["items"]["トークンの内訳"], "—")
+
+    def test_agents_details_toggle_and_stay_open_across_refresh(self):
+        b = self.detail_body
+        r = render(self.base(), agents=[{"body": b()}], after=["click:0"])
+        self.assertEqual(r["orcaRows"][0]["title"]["expanded"], "true")
+        self.assertFalse(r["orcaRows"][0]["panel"]["hidden"])
+        self.assertTrue(r["orcaRows"][1]["panel"]["hidden"])
+        r = render(self.base(), agents=[{"body": b()}], after=["click:0", "click:0"])
+        self.assertEqual(r["orcaRows"][0]["title"]["expanded"], "false")
+        self.assertTrue(r["orcaRows"][0]["panel"]["hidden"])
+        # The 10-second refresh rebuilds the rows; the same key stays open, others stay closed.
+        r = render(self.base(), agents=[{"body": b()}, {"body": b()}], after=["click:1", "tick"], wait=120)
+        self.assertEqual(r["agentFetches"], 2)
+        self.assertEqual([x["title"]["expanded"] for x in r["orcaRows"]], ["false", "true"] + ["false"] * 5)
+        # Moved to another place in the list, still open by key.
+        moved = b()
+        moved["rows"].insert(0, moved["rows"].pop(1))
+        r = render(self.base(), agents=[{"body": b()}, {"body": moved}], after=["click:1", "tick"], wait=120)
+        self.assertEqual([x["title"]["key"] for x in r["orcaRows"] if x["title"]["expanded"] == "true"], ["k1"])
+        # A row without a key opens, but is not kept across the refresh.
+        nokey = self.agents_body()
+        r = render(self.base(), agents=[{"body": nokey}, {"body": self.agents_body()}], after=["click:0", "tick"], wait=120)
+        self.assertEqual({x["title"]["expanded"] for x in r["orcaRows"]}, {"false"})
+
+    def test_agents_phone_keeps_model_and_effort_and_hides_project(self):
+        css = PAGE[PAGE.index("/* Phone: two lines."):]
+        css = css[:css.index("\n}\n") + 3]
+        self.assertIn(".orow__title .proj { display: none; }", css)
+        self.assertNotIn(".model", css)
+        self.assertNotIn(".effort", css)
+        self.assertIn(".orow__facts { grid-column: 2 / -1; flex-wrap: wrap;", css)
+        self.assertIn("text-overflow: ellipsis", PAGE[PAGE.index(".orow__title {"):][:200])
+
+    def test_agents_none_running(self):
+        r = render(self.base(), agents=[{"body": {"at": time.time(), "stale": False, "running": 0, "rows": []}}])
+        self.assertEqual(r["orcaHead"][0][1], "0組")
+        self.assertIn("稼働中のエージェントはありません", r["orca"])
+        self.assertEqual(r["orcaRows"], [])
+
+    def test_agents_stale_is_unconfirmed_not_zero(self):
+        at = time.time() - 300
+        r = render(self.base(), agents=[{"body": {"at": at, "stale": True, "running": 0, "rows": []}}])
+        self.assertEqual(r["orcaHead"], [["稼働中", "—", f"未確認・最終 {self.hms(at)}"]])
+        self.assertEqual(r["orcaStale"], [True])
+        self.assertNotIn("ありません", r["orca"])
+        self.assertIn("読めていません", r["orca"])
+        r = render(self.base(), agents=[{"body": {"at": None, "stale": True, "running": None, "rows": []}}])
+        self.assertEqual(r["orcaHead"][0][1:], ["—", "未確認・最終 —"])
+
+    def test_agents_failure_keeps_the_last_success_time(self):
+        body = self.agents_body()
+        r = render(self.base(), agents=[{"body": body}, {"fail": True}], after=["tick"])
+        self.assertEqual(r["agentFetches"], 2)
+        self.assertEqual(r["orcaHead"], [["稼働中", "—", f"未確認・最終 {self.hms(body['at'])}"]])
+        self.assertEqual(len(r["orcaRows"]), 7)
+        r = render(self.base(), agents=[{"fail": True}])
+        self.assertEqual(r["orcaHead"], [["稼働中", "—", "未確認・最終 —"]])
+        self.assertIn("読めていません", r["orca"])
+
+    def test_agents_slow_answer_does_not_overwrite_a_newer_one(self):
+        old = self.agents_body(running=9, at=time.time() - 60)
+        new = {"at": time.time(), "stale": False, "running": 0, "rows": []}
+        r = render(self.base(), agents=[{"body": old, "delay": 60}, {"body": new}], after=["tick"], wait=150)
+        self.assertEqual(r["agentFetches"], 2)
+        self.assertEqual(r["orcaHead"][0][1], "0組")
+        r = render(self.base(), agents=[{"fail": True, "delay": 60}, {"body": new}], after=["tick"], wait=150)
+        self.assertEqual(r["orcaHead"][0][1:], ["0組", f"更新 {self.hms(new['at'])}"])
+
+    def test_agents_are_fetched_only_while_shown(self):
+        body = self.agents_body()
+        r = render(self.base(), hidden=True, agents=[{"body": body}], after=["tick"])
+        self.assertIn(10000, r["intervalsMs"])
+        self.assertEqual(r["agentFetches"], 0)
+        self.assertIn("取得中", r["orca"])
+        r = render(self.base(), hidden=True, agents=[{"body": body}], after=["tick", "visible"])
+        self.assertEqual(r["agentFetches"], 1)
+        self.assertEqual(r["orcaHead"][0][1], "3組")
+        r = render(self.base(), agents=[{"body": body}, {"body": body}, {"body": body}], after=["tick", "hide", "tick"])
+        self.assertEqual(r["agentFetches"], 2)
+
+    def test_agents_ignore_the_old_data_orca_block(self):
+        old = {"running": 5, "counts": {"working": 5}, "rows": [{"status": "working", "name": "from-data", "depth": 0}]}
+        r = render(self.base(orca=old, agents=[{"vendor": "openai", "project": "x", "ids": [], "status": "working"}]), agents=[{"fail": True}])
+        self.assertNotIn("from-data", r["orca"])
+        self.assertEqual(r["orcaRows"], [])
+        self.assertNotIn("b.orca", PAGE)
+        self.assertNotIn("b.agents", PAGE)
 
 if __name__ == "__main__":
     unittest.main()

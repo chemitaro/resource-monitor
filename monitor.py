@@ -161,6 +161,14 @@ def serve(host):
                 body = (ROOT / "summary.json").read_bytes()
             elif self.path == "/live":
                 body = json.dumps(list(ring)[-60:]).encode()
+            elif self.path == "/agents":
+                from activity import read_activity
+
+                card = read_activity((state.get("c") or {}).get("windows", {}))
+                if card["at"] is None:
+                    # Let the visible page retain its last successful observation time.
+                    return self.send_error(503)
+                body = json.dumps(card, ensure_ascii=False).encode()
             elif self.path == "/data":
                 body = json.dumps(state, ensure_ascii=False).encode()
             elif self.path in ["/history/" + str(h) for h in (1, 24, 168, 720)]:
