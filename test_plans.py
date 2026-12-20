@@ -30,3 +30,18 @@ class Plans(unittest.TestCase):
             json.loads(data)["provider_windows"]["vendor"],
             {"plan": "tier", "mismatch": True},
         )
+
+    def test_reuse_plan_until_expiration(self):
+        from plans import cached_label
+
+        calls = []
+
+        def read(*args):
+            calls.append(args)
+            return "pro"
+
+        self.assertEqual(cached_label("codex", "sample", 0, read), "pro")
+        cached_label("codex", "sample", 300, read)
+        self.assertEqual(len(calls), 1)
+        cached_label("codex", "sample", 3601, read)
+        self.assertEqual(len(calls), 2)

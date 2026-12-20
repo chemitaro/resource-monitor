@@ -19,7 +19,7 @@ git diff --check
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 # Apple Silicon の温度・電力を使う場合
-clang -dynamiclib -framework IOKit smc.c -o smc.dylib
+clang -dynamiclib -framework IOKit -framework CoreFoundation smc.c -o smc.dylib
 .venv/bin/python monitor.py
 ```
 
@@ -33,6 +33,6 @@ clang -dynamiclib -framework IOKit smc.c -o smc.dylib
 
 Codex、Claude、Antigravity CLI の既定のローカルログから直近7日を集計し、Orca の週次残量とは分けて表示します。未対応のモデルや単価は換算しません。標準単価は usage.py の RATES（USD / 100万、2026-12-20 時点の参考値）を取り込み時に適用します。過去の単価変更、個別割引、特別なサービス階層は未補正です。
 
-Codex の使用量記録、Claude の auth status、Antigravity の usage から確認できるプラン名を読みます。MONITOR_PROJECT 配下の model-intel 料金台帳で価格が一意に決まる場合は公示月額を使い、未取得または複数候補の場合は Git 管理外の `~/.config/resource-monitor/subscriptions.json`（[ひな型](subscriptions.example.json)）の monthly を使います。plan は相違表示用です。各契約を別キーにする場合は provider、ログ root、Orca の account を追加し、ログルートが重ならないようにします。
+Codex の使用量記録、Claude の auth status、Antigravity の usage から確認できるプラン名を1時間ごとに読みます。MONITOR_PROJECT 配下の model-intel 料金台帳で価格が一意に決まる場合は公示月額を使い、未取得または複数候補の場合は Git 管理外の `~/.config/resource-monitor/subscriptions.json`（[ひな型](subscriptions.example.json)）の monthly を使います。plan は相違表示用です。各契約を別キーにする場合は provider、ログ root、Orca の account を追加し、ログルートが重ならないようにします。
 
 直前の週（reset がなければ直近7日の前の7日）の計測済み API 換算額と週換算した月額から倍率を求めます。対象外モデルがある場合は partial、設定と相違する場合は mismatch を付けます。契約の更新日は不要です。明細の保存は90日です。

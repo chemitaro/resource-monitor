@@ -21,21 +21,26 @@ def slow():
     values = dict(gpu=None, temp=None, watts=None)
     if sys.platform != "darwin":
         return values
-    raw = subprocess.check_output(
-        ["/usr/sbin/ioreg", "-r", "-c", "AGXAccelerator", "-d", "1"], timeout=3
-    )
-    match = re.search(rb'"Device Utilization %"=(\d+)', raw)
-    if match:
-        values["gpu"] = int(match[1])
     from pathlib import Path
     import math
 
     path = Path(__file__).with_name("smc.dylib")
     if path.exists():
         temp, power = c.c_float(float("nan")), c.c_float(float("nan"))
-        c.CDLL(str(path)).sensors(c.byref(temp), c.byref(power))
+        dylib = c.CDLL(str(path))
+        dylib.sensors(c.byref(temp), c.byref(power))
+        gpu = dylib.gpu_usage() if hasattr(dylib, "gpu_usage") else -1
+        if gpu >= 0:
+            values["gpu"] = gpu
         if math.isfinite(temp.value):
             values["temp"] = round(temp.value, 1)
         if math.isfinite(power.value) and power.value >= 0:
             values["watts"] = round(power.value, 1)
+    if values["gpu"] is None:
+        raw = subprocess.check_output(
+            ["/usr/sbin/ioreg", "-r", "-c", "AGXAccelerator", "-d", "1"], timeout=3
+        )
+        match = re.search(rb'"Device Utilization %"=(\d+)', raw)
+        if match:
+            values["gpu"] = int(match[1])
     return values
