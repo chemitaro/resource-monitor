@@ -192,12 +192,13 @@ def worker(key, interval, fn):
 
 
 def run():
-    import sensors, summary, usage, activity
+    import sensors, summary, usage, activity, delivery
 
     os.umask(0o077)
     ROOT.mkdir(parents=True, exist_ok=True)
     db = connect(DB)
     jobs = [
+        ("d", 600, delivery.collect),
         ("b", 60, activity.collect),
         ("sensor", 10, sensors.slow),
         ("c", 300, usage.collect),
