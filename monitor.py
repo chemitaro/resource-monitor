@@ -192,12 +192,12 @@ def worker(key, interval, fn):
 
 
 def run():
-    import sensors, summary
+    import sensors, summary, usage
 
     os.umask(0o077)
     ROOT.mkdir(parents=True, exist_ok=True)
     db = connect(DB)
-    jobs = [("sensor", 10, sensors.slow)]
+    jobs = [("sensor", 10, sensors.slow), ("c", 180, usage.collect)]
     for args in jobs:
         threading.Thread(target=worker, args=args, daemon=True).start()
     addresses = ["127.0.0.1"]
