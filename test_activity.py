@@ -127,6 +127,27 @@ class Activity(unittest.TestCase):
             stats = activity.agent_card(
                 page, {"first": {"L": 2}, "second": {"L": 4}}, 5000
             )
+            windows = {"first": {"L": 2}}
+            with patch.object(
+                activity.sqlite3, "connect", wraps=sqlite3.connect
+            ) as connect:
+                activity.agent_card(page, windows, 7599)
+                reads = connect.call_count
+                self.assertGreater(reads, 0)
+                self.assertEqual(
+                    activity.agent_card(page, windows, 7600)["rows"][0]["hour"][
+                        "tokens"
+                    ],
+                    20,
+                )
+                self.assertEqual(connect.call_count, reads)
+                self.assertEqual(
+                    activity.agent_card(page, windows, 7601)["rows"][0]["hour"][
+                        "tokens"
+                    ],
+                    0,
+                )
+                self.assertGreater(connect.call_count, reads)
             self.assertEqual(stats["at"], 1767225600)
             self.assertEqual(stats["running"], 3)
             rows = stats["rows"]

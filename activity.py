@@ -42,7 +42,19 @@ def native_ids(chain):
     return ids
 
 
+# Stream C replaces its windows object on each completed collection. Keep only
+# one set of session aggregates, never the display titles or the response.
+_cost_cache = None
+
+
 def session_costs(keys, windows, now):
+    global _cost_cache
+    cached = _cost_cache
+    if cached:
+        previous, generation, start, until, result = cached
+        if keys == previous and windows is generation and start <= now < until:
+            return result
+    until = now + 60
     prefix = "chat:agent-session:"
     sessions = {k.removeprefix(prefix) for k in keys if k and k.startswith(prefix)}
     if not sessions:
@@ -79,13 +91,16 @@ def session_costs(keys, windows, now):
             role,
             repo,
             observed,
+            oldest,
         ) in db.execute(
             """select sid,vendor,t>=?,sum(tokens),sum(normal),sum(cache+short+long),sum(output),
-            sum(a),count(*)-count(a),nullif(issue,'-'),nullif(role,'unknown'),nullif(project,'unknown'),max(t)
+            sum(a),count(*)-count(a),nullif(issue,'-'),nullif(role,'unknown'),nullif(project,'unknown'),max(t),min(t)
             from events where sid in (select value from json_each(?)) and t>=? and t<=?
             group by 1,2,3,issue,role,project""",
             (now - 3600, json.dumps(list(ids)), now - 90 * 86400, now),
         ):
+            # Recompute as soon as the oldest event leaves either inclusive window.
+            until = min(until, oldest + (3600 if recent else 90 * 86400) + 1)
             factor = windows.get(contract, {}).get("L")
             facts.setdefault(sid, []).append(
                 dict(
@@ -101,6 +116,7 @@ def session_costs(keys, windows, now):
                     project=repo,
                 )
             )
+    _cost_cache = (keys, windows, now, until, (handles, facts))
     return handles, facts
 
 

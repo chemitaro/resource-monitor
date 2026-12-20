@@ -89,8 +89,9 @@ for (const [i, how] of (CFG.after || []).entries()) setTimeout(() => {
 setTimeout(() => {
   const polys = (n) => n.tag === "polyline" ? [n.attrs.points] : n.kids.flatMap(polys);
   const text = (id) => ids[id].textContent;
-  const open = (id) => { const b = ids[id].kids.find((k) => k.tag === "button" && k.on.click); if (!b) return ""; b.on.click(); return text("sheet-body"); };
-  console.log(JSON.stringify({ gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), orca: text("card-orca"),
+  const open = (id) => { const b = cls(ids[id], "more").find((k) => k.tag === "button" && k.on.click); if (!b) return ""; b.on.click(); return text("sheet-title") + "\n" + text("sheet-body"); };
+  console.log(JSON.stringify({ gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), orca: text("card-orca"), human: text("card-human"), speed: text("card-speed"),
+    extSub: text("ext-sub"), weekSub: text("week-sub"), humanLinks: cls(ids["card-human"], "more").filter((k) => k.tag === "a").map((k) => k.attrs.href),
     orcaHead: cls(ids["card-orca"], "ohead").map((h) => h.kids.map((k) => k.textContent)),
     orcaStale: cls(ids["card-orca"], "upd").map((u) => "data-stale" in u.attrs),
     orcaRows: cls(ids["card-orca"], "orow").map((n) => { const mark = cls(n, "omark")[0];
@@ -105,7 +106,7 @@ setTimeout(() => {
     intervalsMs: intervals.map(([ms]) => ms),
     burnLines: polys(ids["card-burn"]).length, burnPoly: polys(ids["card-burn"]), gemPoly: polys(ids["card-gemini"]),
     burnDots: (function f(n) { return (n.tag === "circle" && n.attrs.class === "dot" ? [n.attrs.cx] : []).concat(n.kids.flatMap(f)); })(ids["card-burn"]),
-    geminiSheet: open("card-gemini"), burnSheet: open("card-burn") }));
+    geminiSheet: open("card-gemini"), burnSheet: open("card-burn"), dotSheet: open("card-dot"), humanSheet: open("card-human") }));
 }, CFG.wait || 50);
 """
 
@@ -144,10 +145,10 @@ class SyntheticData(unittest.TestCase):
         r = render(self.base(gemini=g))
         self.assertIn("24時間の最大 3枠", r["gemini"])
         self.assertIn("一部欠測", r["gemini"])
-        self.assertIn("作業 5分", r["gemini"])
+        self.assertIn("作業の平均5分", r["geminiSheet"])
         self.assertIn("TIMEOUT 2", r["geminiSheet"])
         self.assertIn("本人の確認が必要", r["geminiSheet"])
-        self.assertIn("不明 1", r["gemini"])
+        self.assertIn("送信不明（実行数）1", r["geminiSheet"])
         # Step occupancy rebuilt from intervals reaches three overlapping requests.
         ys = {float(p.split(",")[1]) for p in r["gemPoly"][0].split()}
         self.assertEqual(len(ys), 4)
@@ -168,20 +169,20 @@ class SyntheticData(unittest.TestCase):
     def test_missing_gemini_counts_are_missing_and_kept_apart(self):
         g = {"peak": 0, "intervals": [], "attempts": None, "sent": None, "not_sent": 1, "unknown": None, "human": 0}
         r = render(self.base(gemini=g))
-        self.assertIn("送信の準備（7日・依頼数）欠測", r["gemini"])
-        self.assertIn("送信済み 欠測", r["gemini"])
-        self.assertNotIn("—", r["gemini"])
-        self.assertNotRegex(r["gemini"], r"送信済み \S+ / ")
         self.assertIn("送信の準備（依頼数）欠測", r["geminiSheet"])
+        self.assertIn("送信済み（実行数）欠測", r["geminiSheet"])
+        self.assertIn("未送信（実行数）1", r["geminiSheet"])
+        self.assertIn("本人の確認が必要0", r["geminiSheet"])
+        self.assertNotIn("—", r["gemini"])
 
     def test_relay_card(self):
         relay = {"requests": 12, "completed": 10, "open": 2, "week": False, "partial": False,
                  "products": [{"project": "alpha", "requests": 7, "completed": 6}]}
         r = render(self.base(relay=relay))
-        self.assertIn("週次 不明（relay のログに時刻なし", r["dot"])
-        self.assertIn("未完了の記録 2", r["dot"])
-        self.assertIn("alpha", r["dot"])
-        self.assertIn("処理時間・同時数・トークンは不明", r["dot"])
+        self.assertIn("週次 不明（relay のログに時刻なし", r["dotSheet"])
+        self.assertIn("未完了の記録2件", r["dotSheet"])
+        self.assertIn("alpha", r["dotSheet"])
+        self.assertIn("処理時間・同時数・トークンは不明", r["dotSheet"])
         relay["week"] = True
         self.assertIn("直近7日", render(self.base(relay=relay))["dot"])
 
@@ -189,7 +190,8 @@ class SyntheticData(unittest.TestCase):
         relay = {"requests": 3, "completed": 1, "open": 2, "week": False,
                  "products": [{"project": "unknown", "requests": 3, "completed": 1}]}
         r = render(self.base(relay=relay))
-        self.assertIn("プロジェクト未確定（unknown）", r["dot"])
+        self.assertIn("プロジェクト未確定（unknown）", r["dotSheet"])
+        self.assertNotIn("unknown", r["dot"])
 
     def test_carried_window_bridges_gaps_but_others_break(self):
         t = time.time()
@@ -202,7 +204,8 @@ class SyntheticData(unittest.TestCase):
         d = self.base()
         d["c"]["windows"] = {"anthropic": window(pts, True)}
         r = render(d)
-        self.assertIn("最新の実測", r["burn"])
+        self.assertIn("最新の実測", r["burnSheet"])
+        self.assertNotIn("最新の実測", r["burn"])
         # Steps (a held value, then a vertical drop) and a hold to now past the last real observation.
         xy = [tuple(map(float, p.split(","))) for p in r["burnPoly"][0].split()]
         self.assertEqual(len(xy), 2 * len(pts))
@@ -211,6 +214,85 @@ class SyntheticData(unittest.TestCase):
         self.assertGreater(xy[-1][0], float(r["burnDots"][0]))
         self.assertAlmostEqual(xy[-2][0], float(r["burnDots"][0]), places=0)
         self.assertIn("最大24時間", r["burnSheet"])
+
+    def test_week_legend_is_one_line_per_contract_and_notes_are_in_the_detail(self):
+        t = time.time()
+        d = self.base()
+        w = window([[t - 3600, 60], [t - 600, 50]], True, remaining=0)
+        w.update(plan="Max 20x", partial=True, mismatch=True, asof=t - 7200)
+        d["c"]["windows"] = {"anthropic": w}
+        r = render(d)
+        legend = r["burn"][r["burn"].index("リセットAnthropic") + len("リセット"):]
+        self.assertEqual(legend, "AnthropicMax 20x残 0% ・ リセットまで 3.0日注記・内訳")
+        for note in ("飽和", "部分額", "据え置き", "観測", "設定と相違", "横軸"):
+            self.assertNotIn(note, r["burn"])
+            self.assertIn(note, r["burnSheet"])
+        self.assertNotIn("設定と相違", r["speed"])
+        self.assertTrue(r["weekSub"].startswith("観測 "))
+
+    def test_gemini_card_keeps_only_the_key_numbers(self):
+        t = time.time()
+        g = {"peak": 4, "limit_seconds": 120, "intervals": [[t - 600, None]], "wait": 12, "work": 300, "release": 5,
+             "attempts": 9, "sent": 7, "not_sent": 2, "unknown": 1, "human": 1, "requests": 8}
+        r = render(self.base(busy=6, gemini=g))
+        card = r["gemini"]
+        self.assertTrue(card.startswith("Gemini Web の枠6 / 6 枠24時間の最大 4枠上限到達 2分"), card)
+        for gone in ("段階", "送信", "開始待ち", "観測", "満杯"):
+            self.assertNotIn(gone, card.replace("段階・7日の内訳", ""))
+        sheet = r["geminiSheet"]
+        self.assertIn("使用中6 / 6 枠（満杯）", sheet)
+        self.assertIn("開始待ちの平均12秒", sheet)
+        self.assertIn("依頼（通常実行のあるもの）8", sheet)
+        self.assertIn("観測", sheet)
+        self.assertIn("観測 ", r["extSub"])
+
+    def test_dot_card_shows_counts_and_a_short_span_only(self):
+        relay = {"requests": 12, "completed": 10, "open": 2, "week": False, "partial": True,
+                 "products": [{"project": f"p{i}", "requests": 1, "completed": 1} for i in range(6)]}
+        r = render(self.base(relay=relay))
+        self.assertEqual(r["dot"], "Dot の依頼（relay）12件の依頼全記録完了 10未完了 2一部欠測プロダクト別・注記")
+        sheet = r["dotSheet"]
+        for i in range(6):
+            self.assertIn(f"p{i}", sheet)
+        self.assertIn("プロダクト別（6件）", sheet)
+        self.assertIn("記録の一部を読めず", sheet)
+        self.assertIn("週次 不明", sheet)
+        relay["products"] = []
+        r = render(self.base(relay=relay))
+        self.assertIn("プロダクト別の記録はありません", r["dotSheet"])
+
+    def test_human_card_shows_total_and_four_chips_and_keeps_the_specdock_link(self):
+        d = self.base()
+        d.update(d={"human": {"total": 9, "overdue": 1, "soon": 2, "later": 3, "undated": 3, "oldest_seconds": 3 * 86400, "partial": 2}},
+                 d_at=time.time() - 120)
+        r = render(d)
+        self.assertEqual(r["human"], "本人待ち9件期限切れ 124時間以内 2余裕あり 3期限なし 3一部欠測SpecDock の全件一覧詳細")
+        self.assertEqual(r["humanLinks"], ["http://example.test:47800/todos"])
+        sheet = r["humanSheet"]
+        self.assertIn("最古3.0日（期限なしを含む全件の作成時刻が基準）", sheet)
+        self.assertIn("2件のリポジトリを取得できず", sheet)
+        self.assertIn("SpecDock の全件一覧", sheet)
+        self.assertIn("本人待ち 2分前", r["extSub"])
+        r = render(self.base())
+        self.assertIn("収集を待っています", r["human"])
+        self.assertEqual(r["humanLinks"], ["http://example.test:47800/todos"])
+
+    def test_cards_carry_no_repeated_observation_time_or_standing_notes(self):
+        r = render(self.base(relay={"requests": 1, "completed": 1, "open": 0, "week": True}), agents=[{"body": self.agents_body()}])
+        for card in ("gemini", "dot", "human"):
+            self.assertNotIn("観測", r[card])
+        # Agent rows: the observation span stays in the closed details and the cost's title only.
+        for row in r["orcaRows"]:
+            self.assertNotIn("観測", row["text"])
+        self.assertNotIn("題名を押すと", r["orca"])
+        self.assertNotIn("ofoot", PAGE)
+
+    def test_pie_legend_wraps_long_names_inside_the_card(self):
+        self.assertIn(".legend .name { font-weight: 650; min-width: 0; overflow-wrap: anywhere; }", PAGE)
+        btn = PAGE[PAGE.index(".legend button {"):][:120]
+        self.assertIn("flex-wrap: wrap", btn)
+        self.assertIn("min-width: 0", btn)
+        self.assertIn('style: "flex:1 1 180px;min-width:0"', PAGE)
 
     def agents_body(self, **o):
         t = time.time()
@@ -318,7 +400,7 @@ class SyntheticData(unittest.TestCase):
         lead, child = rows[0]["panel"]["items"], rows[1]["panel"]["items"]
         self.assertEqual(lead, {
             "本人の累計": "1,500 · $E $0.50（起動から・観測分・最大90日）", "本人の直近60分": "200 · $E $0.10",
-            "組の合計": "9,000 · $E $3.00（統括＋配下）", "組の直近60分": "0 · $E $0.00",
+            "組の合計": "9,000 · $E $3.00（統括＋配下・照合分）", "組の直近60分": "0 · $E $0.00",
             "トークンの内訳": "入力 300・キャッシュ 1,100・出力 100", "project": "alpha",
             "Issue": "item 245", "Bot": "CTO", "役割": "coordinate", "待ちの理由": "承認待ち"})
         # The group's totals only on a coordinator's row; missing values are "—", 0 stays 0.

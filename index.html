@@ -121,6 +121,9 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), en
 .badge { display: inline-flex; align-items: center; gap: .35em; padding: .08em .55em; border-radius: 4px; border: 1px solid var(--tone-line, var(--ds-border)); background: var(--tone-bg, var(--ds-surface-2)); color: var(--tone-ink, var(--ds-text-2)); font-size: 12px; font-weight: 700; line-height: 1.6; white-space: nowrap; }
 .badge::before { content: ""; display: var(--mark, none); width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
 .badge[data-tone] { --mark: inline-block; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.acts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.big[data-tone] { color: var(--tone-ink); }
 .empty { margin: 0; padding: 14px 0; color: var(--ds-muted); font-size: 13px; }
 .big { font-size: 30px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .big small { font-size: 13px; font-weight: 600; color: var(--ds-muted); margin-left: 4px; }
@@ -133,7 +136,7 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), en
 .legend li { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .sw { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--c); align-self: center; }
 .sw[data-dash] { background: repeating-linear-gradient(90deg, var(--c) 0 4px, transparent 4px 6px); height: 3px; width: 16px; border-radius: 0; }
-.legend .name { font-weight: 650; }
+.legend .name { font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
 .legend .vals { color: var(--ds-muted); font-variant-numeric: tabular-nums; }
 .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface-2); }
 .seg button { white-space: nowrap; border: 0; background: none; padding: 4px 12px; border-radius: 6px; font-size: 13px; font-weight: 650; color: var(--ds-muted); cursor: pointer; min-height: 32px; }
@@ -180,7 +183,8 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), en
 .donut:hover circle.seg-arc { opacity: .55; }
 .donut circle.seg-arc:hover, .donut circle.seg-arc:focus-visible { opacity: 1; }
 .donut text { fill: var(--ds-text); font-family: var(--ds-font-sans); }
-.legend button { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 3px 4px; border: 0; border-radius: 4px; background: none; text-align: left; cursor: pointer; }
+/* Long repository names wrap and the share drops to the next line instead of widening the card. */
+.legend button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; width: 100%; min-width: 0; padding: 3px 4px; border: 0; border-radius: 4px; background: none; text-align: left; cursor: pointer; }
 .legend button:hover { background: var(--ds-surface-2); }
 .legend .pct { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ds-text-2); white-space: nowrap; }
 .stack { display: grid; gap: 8px; }
@@ -241,7 +245,6 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), en
 .orow__facts { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--ds-muted); font-family: var(--ds-font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .orow__facts .use { color: var(--ds-text-2); }
 .omore { display: grid; grid-template-columns: calc(min(var(--d, 0), 6) * 14px + 22px) auto; gap: 0 6px; padding: 0 2px 4px; font-size: 11px; color: var(--ds-muted); }
-.ofoot { margin: 6px 0 0; font-size: 11px; color: var(--ds-faint); }
 .odet { grid-column: 1 / -1; margin: 2px 0 4px 50px; font-size: 12px; color: var(--ds-muted); }
 .orow[data-depth] .odet { margin-left: calc(min(var(--d, 1), 6) * 14px + 50px); }
 .odet[hidden] { display: none; }
@@ -299,7 +302,7 @@ footer { max-width: 1320px; margin: 0 auto; padding: 0 var(--ds-gutter) 32px; co
     </div>
   </section>
   <section class="band" aria-labelledby="h-ext">
-    <h2 id="h-ext">外部の枠と本人待ち</h2>
+    <h2 id="h-ext">外部の枠と本人待ち <span class="sub" id="ext-sub"></span></h2>
     <div class="grid" style="--min: 260px">
       <article class="card" id="card-gemini"></article>
       <article class="card" id="card-dot"></article>
@@ -307,7 +310,7 @@ footer { max-width: 1320px; margin: 0 auto; padding: 0 var(--ds-gutter) 32px; co
     </div>
   </section>
   <section class="band" aria-labelledby="h-host">
-    <h2 id="h-host">ホスト全体 <span class="sub">1秒ごと・直近60秒。項目を押すと1時間〜30日の推移</span></h2>
+    <h2 id="h-host">ホスト全体 <span class="sub">直近60秒</span></h2>
     <div class="tiles" id="tiles"></div>
   </section>
   <section class="band" aria-labelledby="h-orca">
@@ -636,12 +639,11 @@ const saturated = (w) => isNum(w.remaining) && w.remaining <= 0;
 const planText = (w) => typeof w.plan === "string" && w.plan.trim() ? w.plan.trim() : null;
 function vendorName(v, w, contract) {
   return [el("span", { class: "name" }, v.name + (contract && !VENDORS[contract] ? `（${contract}）` : "")),
-    planText(w) ? el("span", { class: "muted" }, planText(w)) : null,
-    w.mismatch === true ? el("span", { class: "badge", "data-tone": "warn", title: "設定ファイルのプランと観測したプランが一致しません" }, "設定と相違") : null];
+    planText(w) ? el("span", { class: "muted" }, planText(w)) : null];
 }
 function renderBurn() {
   const card = $("card-burn"), list = windowList(), t = now();
-  const head = el("div", { class: "card__head" }, el("h3", { class: "card__title" }, "週次バーンダウン"), el("span", { class: "card__meta" }, "横軸 0〜7日・縦軸 残量"));
+  const head = el("div", { class: "card__head" }, el("h3", { class: "card__title" }, "週次バーンダウン"));
   if (!list.length) return fill(card, head, el("p", { class: "empty" }, data.c === undefined ? "収集を待っています（5分ごと）。" : "週次の残量を取得できていません。"));
   const series = list.map(({ v, w, dash }) => {
     // pts keep the observation time as a third element; only real observations go in pts.
@@ -688,22 +690,20 @@ function renderBurn() {
     vendorName(v, w, contract),
     el("span", { class: "vals" },
       isNum(w.remaining) ? `残 ${n(w.remaining, w.remaining % 1 ? 1 : 0)}%` : "残量 欠測",
-      " ・ ", isNum(w.reset) ? `リセットまで ${(Math.max(0, w.reset - t) / DAY).toFixed(1)}日` : "リセット時刻 不明",
-      saturated(w) ? " ・ 上限に到達（飽和）" : "",
-      w.partial === true ? " ・ 換算は部分額" : "",
-      isNum(w.asof) && (w.carry === true || t - w.asof > 3600) ? ` ・ ${w.carry === true ? "最新の実測" : "観測"} ${ago(w.asof)}` : "",
-      w.carry === true ? " ・ 観測の間は据え置き" : ""))));
-  fill(card, head, chart, legend, more("リポジトリ・ロール・時系列の内訳", () => burnDetail(list)));
+      " ・ ", isNum(w.reset) ? `リセットまで ${(Math.max(0, w.reset - t) / DAY).toFixed(1)}日` : "リセット 不明"))));
+  // One line per contract (name, plan, remaining, days to reset); notes and freshness are in the detail.
+  fill(card, head, chart, legend, more("注記・内訳", () => burnDetail(list)));
 }
 function burnDetail(list) {
   const rows = rowsOf();
-  openSheet("週次の内訳（契約別）", list.map(({ contract, v, w }) => {
+  openSheet("週次の内訳（契約別）", el("p", { class: "small muted", style: "margin:0" }, `横軸は週次窓の0〜7日、縦軸は残量です。点線の対角線が理想。観測 ${ago(data.c_at)}。`), list.map(({ contract, v, w }) => {
     const rs = rows.filter((r) => r.contract === contract);
     return el("div", { class: "stack" },
       el("h4", null, `${v.name}${v.tool ? `（${v.tool}）` : ""}`),
       el("dl", { class: "kv" },
-        el("dt", null, "プラン"), el("dd", null, planText(w) || "未取得", w.mismatch === true ? [" ", el("span", { class: "badge", "data-tone": "warn" }, "設定と相違")] : null),
+        el("dt", null, "プラン"), el("dd", null, planText(w) || "未取得", w.mismatch === true ? [" ", el("span", { class: "badge", "data-tone": "warn" }, "設定と相違"), " 設定ファイルのプランと観測したプランが一致しません"] : null),
         el("dt", null, "残量"), el("dd", null, isNum(w.remaining) ? `${n(w.remaining, 1)}%${saturated(w) ? "（上限に到達・飽和）" : ""}` : "欠測"),
+        el("dt", null, "リセットまで"), el("dd", null, isNum(w.reset) ? `${(Math.max(0, w.reset - now()) / DAY).toFixed(1)}日` : "不明"),
         el("dt", null, "速度"), el("dd", null, isNum(w.speed) ? `${n(w.speed, 2)}x（理想 1.0x）` : "針なし（同じ窓で15分以上の観測差がない）", w.carry === true ? "。最大24時間の観測差から出します" : ""),
         w.carry === true ? [el("dt", null, "観測の間"), el("dd", null, "同じ週次窓の観測の間は直前の残量を据え置きます（2時間の空白でも線をつなぎます）")] : null,
         el("dt", null, "許容速度"), el("dd", null, isNum(w.allowed_pct_day) ? `${n(w.allowed_pct_day, 1)}%/日` : "—"),
@@ -764,23 +764,19 @@ const secText = (v) => isNum(v) ? dur(v) : "欠測";
 const cnt = (v) => isNum(v) ? n(v) : "欠測";
 function renderGemini() {
   const card = $("card-gemini"), b = data.b, g = b && b.gemini;
-  const head = cardHead("Gemini Web の枠", b ? `観測 ${ago(data.b_at)}` : null);
+  const head = cardHead("Gemini Web の枠");
   if (!b) return fill(card, head, el("p", { class: "empty" }, data.b === undefined ? "収集を待っています（1分ごと）。" : "取得に失敗しました。"));
   const busy = b.busy, cap = b.capacity;
-  const tone = isNum(busy) && isNum(cap) && cap > 0 ? (busy >= cap ? "danger" : busy / cap >= 0.67 ? "warn" : "ok") : null;
+  const tone = isNum(busy) && isNum(cap) && cap > 0 ? (busy >= cap ? "danger" : busy / cap >= 0.67 ? "warn" : null) : null;
+  // On the card: in use / slots, the 24 h peak, time at the limit and the small chart. Stage averages and 7-day counts are in the detail.
   fill(card, head,
-    el("div", { class: "big" }, isNum(busy) ? n(busy) : "—", el("small", null, ` / ${isNum(cap) ? n(cap) : "—"} 枠`)),
-    el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" },
-      tone ? el("span", { class: "badge", "data-tone": tone }, tone === "danger" ? "満杯" : tone === "warn" ? "混雑" : "空きあり") : el("span", { class: "badge" }, "枠数 欠測"),
-      g ? el("span", { class: "badge" }, `24時間の最大 ${isNum(g.peak) ? n(g.peak) : "欠測"}枠`) : null,
-      g ? el("span", { class: "badge", "data-tone": isNum(g.limit_seconds) && g.limit_seconds > 0 ? "warn" : null }, `上限到達 ${secText(g.limit_seconds)}`) : null,
-      g && g.partial === true ? el("span", { class: "badge", "data-tone": "warn" }, "一部欠測") : null),
+    el("div", { class: "big", "data-tone": tone, title: tone === "danger" ? "満杯" : tone === "warn" ? "混雑" : null }, isNum(busy) ? n(busy) : "—", el("small", null, ` / ${isNum(cap) ? n(cap) : "—"} 枠`)),
+    g ? el("div", { class: "chips" },
+      el("span", { class: "badge" }, `24時間の最大 ${isNum(g.peak) ? n(g.peak) : "欠測"}枠`),
+      el("span", { class: "badge", "data-tone": isNum(g.limit_seconds) && g.limit_seconds > 0 ? "warn" : null }, `上限到達 ${secText(g.limit_seconds)}`),
+      g.partial === true ? el("span", { class: "badge", "data-tone": "warn" }, "一部欠測") : null) : null,
     g ? slotsChart(cap) : el("p", { class: "small muted", style: "margin:0" }, `依頼の記録：${missing(g)}`),
-    g ? el("dl", { class: "kv" },
-      el("dt", null, "段階の平均（24時間）"), el("dd", null, `開始待ち ${secText(g.wait)} ・ 作業 ${secText(g.work)} ・ 解放 ${secText(g.release)}`),
-      el("dt", null, "送信の準備（7日・依頼数）"), el("dd", null, cnt(g.attempts)),
-      el("dt", null, "送信の結果（7日・実行数）"), el("dd", null, `送信済み ${cnt(g.sent)} ・ 未送信 ${cnt(g.not_sent)} ・ 送信不明 ${cnt(g.unknown)} ・ 本人確認 ${cnt(g.human)}`)) : null,
-    g ? more("占有の推移と7日の内訳", geminiDetail) : null);
+    g ? more("段階・7日の内訳", geminiDetail) : null);
 }
 // Occupancy over the last 24 h, rebuilt from request intervals: +1 at each start, -1 at each end (open ones run to now).
 function slotParts() {
@@ -817,7 +813,11 @@ function slotsChart(cap, h = 90, w = widthOf($("card-gemini"))) {
 function geminiDetail() {
   const g = (data.b && data.b.gemini) || {};
   const fails = g.failures && typeof g.failures === "object" ? Object.entries(g.failures).sort((a, b) => b[1] - a[1]) : null;
-  openSheet("Gemini Web の枠", el("div", null, el("h4", null, "占有の推移（24時間・依頼の開始と終了から）"), slotsChart(data.b && data.b.capacity, 160, sheetW()),
+  const busy = data.b && data.b.busy, cap = data.b && data.b.capacity;
+  openSheet("Gemini Web の枠", el("dl", { class: "kv" },
+      el("dt", null, "使用中"), el("dd", null, `${isNum(busy) ? n(busy) : "欠測"} / ${isNum(cap) ? n(cap) : "欠測"} 枠${isNum(busy) && isNum(cap) && cap > 0 ? `（${busy >= cap ? "満杯" : busy / cap >= 0.67 ? "混雑" : "空きあり"}）` : ""}`),
+      el("dt", null, "観測"), el("dd", null, `${when(data.b_at)}（${ago(data.b_at)}）`)),
+    el("div", null, el("h4", null, "占有の推移（24時間・依頼の開始と終了から）"), slotsChart(data.b && data.b.capacity, 160, sheetW()),
       el("p", { class: "small muted", style: "margin:0" }, "点線は設定の枠数です。")),
     el("div", null, el("h4", null, "直近24時間"), el("dl", { class: "kv" },
       el("dt", null, "最大の同時数"), el("dd", null, isNum(g.peak) ? `${n(g.peak)}枠` : "欠測"),
@@ -837,20 +837,18 @@ function geminiDetail() {
 }
 function renderDot() {
   const card = $("card-dot"), b = data.b, r = b && b.relay;
-  const head = cardHead("Dot の依頼（relay）", b ? `観測 ${ago(data.b_at)}` : null);
+  const head = cardHead("Dot の依頼（relay）");
   if (!b) return fill(card, head, el("p", { class: "empty" }, data.b === undefined ? "収集を待っています（1分ごと）。" : "取得に失敗しました。"));
   if (!r) return fill(card, head, el("p", { class: "empty" }, `relay の記録：${missing(r)}`));
-  const span = relaySpan(r);
-  const products = Array.isArray(r.products) ? r.products : [];
+  // On the card: requests, completed and open only. The span is a short chip; projects and notes are in the detail.
   fill(card, head,
-    el("div", { class: "big" }, n(r.requests), el("small", null, "件の依頼"), el("small", null, ` ・ 完了 ${n(r.completed)}`)),
-    el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" },
-      el("span", { class: "badge" }, span),
-      el("span", { class: "badge", "data-tone": isNum(r.open) && r.open > 0 ? "note" : null, title: "完了の記録がない依頼。滞留の確認用で、実行中とは限りません" }, `未完了の記録 ${n(r.open)}`),
+    el("div", { class: "big" }, n(r.requests), el("small", null, "件の依頼")),
+    el("div", { class: "chips" },
+      el("span", { class: "badge", title: relaySpan(r) }, r.week === true ? "直近7日" : "全記録"),
+      el("span", { class: "badge" }, `完了 ${n(r.completed)}`),
+      el("span", { class: "badge", "data-tone": isNum(r.open) && r.open > 0 ? "note" : null, title: "完了の記録がない依頼。滞留の確認用で、実行中とは限りません" }, `未完了 ${n(r.open)}`),
       r.partial === true ? el("span", { class: "badge", "data-tone": "warn" }, "一部欠測") : null),
-    products.length ? el("ul", { class: "rows" }, products.slice(0, 4).map(productRow)) : null,
-    el("p", { class: "small muted", style: "margin:0" }, "Dot の処理時間・同時数・トークンは不明です。週次契約の残量とは別に数えます。"),
-    products.length > 4 ? more(`プロダクト別（${products.length}件）`, dotDetail) : null);
+    more("プロダクト別・注記", dotDetail));
 }
 // relay logs carry no timestamps, so the weekly span is unknown and every record is counted.
 const relaySpan = (r) => r.week === true ? "直近7日" : "週次 不明（relay のログに時刻なし・全記録を数えます）";
@@ -859,8 +857,16 @@ const productRow = (p) => el("li", null, el("span", { class: "grow" }, projName(
 function dotDetail() {
   const r = (data.b && data.b.relay) || {};
   const products = Array.isArray(r.products) ? r.products : [];
-  openSheet("Dot の依頼（プロダクト別）", el("p", { class: "small muted", style: "margin:0" }, `${relaySpan(r)}の件数です。未完了の記録は滞留の確認用で、実行中とは限りません。プロジェクト未確定（unknown）は依頼元のセッションをプロジェクトに結べなかった依頼です。`),
-    el("ul", { class: "rows" }, products.map(productRow)));
+  openSheet("Dot の依頼（relay）", el("dl", { class: "kv" },
+      el("dt", null, "範囲"), el("dd", null, relaySpan(r)),
+      el("dt", null, "依頼"), el("dd", null, `${n(r.requests)}件`),
+      el("dt", null, "完了"), el("dd", null, `${n(r.completed)}件`),
+      el("dt", null, "未完了の記録"), el("dd", null, `${n(r.open)}件（滞留の確認用で、実行中とは限りません）`),
+      r.partial === true ? [el("dt", null, "欠測"), el("dd", null, "記録の一部を読めず、値は読めた分の集計です")] : null,
+      el("dt", null, "観測"), el("dd", null, `${when(data.b_at)}（${ago(data.b_at)}）`)),
+    el("div", null, el("h4", null, `プロダクト別（${products.length}件）`),
+      products.length ? el("ul", { class: "rows" }, products.map(productRow)) : el("p", { class: "empty" }, "プロダクト別の記録はありません。")),
+    el("p", { class: "small muted", style: "margin:0" }, "Dot の処理時間・同時数・トークンは不明です。週次契約の残量とは別に数えます。プロジェクト未確定（unknown）は依頼元のセッションをプロジェクトに結べなかった依頼です。"));
 }
 function todosUrl() {
   const u = new URL(location.href);
@@ -869,19 +875,32 @@ function todosUrl() {
 }
 function renderHuman() {
   const card = $("card-human"), d = data.d, hm = d && d.human;
-  const head = cardHead("本人待ち", d ? `観測 ${ago(data.d_at)}` : null);
+  const head = cardHead("本人待ち");
   const link = el("a", { class: "more", href: todosUrl(), target: "_blank", rel: "noopener" }, "SpecDock の全件一覧");
   if (!hm) return fill(card, head, el("p", { class: "empty" }, data.d === undefined ? "収集を待っています（10分ごと）。" : "取得に失敗しました。"), link);
+  // On the card: the total and the four deadline chips. The oldest age and notes are in the detail.
   fill(card, head,
-    el("div", { class: "big" }, n(hm.total), el("small", null, "件"), el("small", null, ` ・ 最古 ${dur(hm.oldest_seconds)}`)),
-    el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" },
+    el("div", { class: "big" }, n(hm.total), el("small", null, "件")),
+    el("div", { class: "chips" },
       el("span", { class: "badge", "data-tone": "danger" }, `期限切れ ${n(hm.overdue)}`),
       el("span", { class: "badge", "data-tone": "warn" }, `24時間以内 ${n(hm.soon)}`),
       el("span", { class: "badge", "data-tone": "ok" }, `余裕あり ${n(hm.later)}`),
-      el("span", { class: "badge" }, `期限なし ${n(hm.undated)}`)),
-    el("p", { class: "small muted", style: "margin:0" }, "最古は期限なしを含む全件の作成時刻が基準です。",
-      hm.partial ? ` ${hm.partial}件のリポジトリを取得できず、対象外です。` : ""),
-    link);
+      el("span", { class: "badge" }, `期限なし ${n(hm.undated)}`),
+      hm.partial ? el("span", { class: "badge", "data-tone": "warn", title: `${hm.partial}件のリポジトリを取得できず、対象外です` }, "一部欠測") : null),
+    el("div", { class: "acts" }, link, more("詳細", humanDetail)));
+}
+function humanDetail() {
+  const hm = (data.d && data.d.human) || {};
+  openSheet("本人待ち", el("dl", { class: "kv" },
+      el("dt", null, "合計"), el("dd", null, `${n(hm.total)}件`),
+      el("dt", null, "最古"), el("dd", null, `${dur(hm.oldest_seconds)}（期限なしを含む全件の作成時刻が基準）`),
+      el("dt", null, "期限切れ"), el("dd", null, `${n(hm.overdue)}件`),
+      el("dt", null, "24時間以内"), el("dd", null, `${n(hm.soon)}件`),
+      el("dt", null, "余裕あり"), el("dd", null, `${n(hm.later)}件`),
+      el("dt", null, "期限なし"), el("dd", null, `${n(hm.undated)}件`),
+      hm.partial ? [el("dt", null, "欠測"), el("dd", null, `${hm.partial}件のリポジトリを取得できず、対象外です`)] : null,
+      el("dt", null, "観測"), el("dd", null, `${when(data.d_at)}（${ago(data.d_at)}）`)),
+    el("a", { class: "more", href: todosUrl(), target: "_blank", rel: "noopener" }, "SpecDock の全件一覧"));
 }
 
 // ---------- host tiles ----------
@@ -1064,7 +1083,7 @@ function orcaDetails(r, id) {
   return el("div", { class: "odet", id }, el("dl", null, [
     ["本人の累計", `${costText(r.cost)}（起動から・観測分・最大90日）`],
     ["本人の直近60分", costText(r.hour)],
-    lead ? ["組の合計", `${costText(r.groupCost)}（統括＋配下）`] : null,
+    lead ? ["組の合計", `${costText(r.groupCost)}（統括＋配下・照合分）`] : null,
     lead ? ["組の直近60分", costText(r.groupHour)] : null,
     ["トークンの内訳", costParts(r.cost)],
     ["project", raw(r.project)],
@@ -1131,8 +1150,7 @@ function renderOrca() {
     rows.length ? el("ul", { class: "otree", "aria-label": "稼働中のエージェント" }, items)
       : el("p", { class: "empty" }, ok === null ? "取得中です。"
         : fresh && body.running === 0 ? "稼働中のエージェントはありません。"
-        : body && isNum(body.at) ? `Orca の状態を読めていません。最後に読めたのは ${hms(body.at)} です。` : "Orca の状態を読めていません。"),
-    rows.length ? el("p", { class: "ofoot" }, "右端はモデル・推論レベル（Orca の値）と、そのエージェント自身の起動からのトークンと $E（観測分・最大90日）。題名を押すと詳しい内容を開閉します。") : null);
+        : body && isNum(body.at) ? `Orca の状態を読めていません。最後に読めたのは ${hms(body.at)} です。` : "Orca の状態を読めていません。"));
   // Forget open rows that are gone; give focus back to the same row's title after the refresh.
   const live = new Set(rows.map(rowKey));
   for (const k of openKeys) if (!live.has(k)) openKeys.delete(k);
@@ -1192,7 +1210,7 @@ function pie(card, title, rows, keyFn, nameFn) {
   }
   svg.append(sv("text", { x: 70, y: 67, "text-anchor": "middle", "font-size": 15, "font-weight": 700, text: fmtV(total) }),
     sv("text", { x: 70, y: 84, "text-anchor": "middle", "font-size": 10, fill: "var(--ds-muted)", text: unit === "e" ? (lacking.length ? "換算済み小計" : "合計") : "トークン" }));
-  const legend = el("ul", { class: "legend", style: "flex:1;min-width:180px" }, shown.map((s) => el("li", null, el("button", { type: "button", on: { click: () => open(s) } },
+  const legend = el("ul", { class: "legend", style: "flex:1 1 180px;min-width:0" }, shown.map((s) => el("li", null, el("button", { type: "button", on: { click: () => open(s) } },
     el("span", { class: "sw", "data-dash": s.dash ? "1" : null, vars: { "--c": s.c } }), el("span", { class: "name" }, s.name), el("span", { class: "pct" }, `${pct(100 * s.v / total, 1)} ・ ${fmtV(s.v)}`)))));
   fill(card, head, el("div", { class: "donut-wrap" }, svg, legend),
     unit === "e" && lacking.length ? el("p", { class: "small muted", style: "margin:0" }, `$E 未換算の利用を含む項目が ${lacking.length} 件あります。未換算分は0として数えず、円から除いています。`) : null);
@@ -1271,6 +1289,8 @@ function renderData() {
   for (const f of parts) { try { f(); } catch (err) { console.error(f.name, err); } }
   const c = data.c;
   $("week-sub").textContent = c && isNum(data.c_at) ? `観測 ${ago(data.c_at)}` : "";
+  // One observation time per source for the band, instead of one per card.
+  $("ext-sub").textContent = [data.b && isNum(data.b_at) ? `観測 ${ago(data.b_at)}` : "", data.d && isNum(data.d_at) ? `本人待ち ${ago(data.d_at)}` : ""].filter(Boolean).join("・");
 }
 
 // ---------- theme (same contract as the SpecDock dashboard: data-theme overrides the OS) ----------
