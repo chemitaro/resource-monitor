@@ -46,7 +46,14 @@ class Activity(unittest.TestCase):
             for i, mark in enumerate(marks)
         ]
         page = self.page(dict(id="w", project=dict(name="alpha"), agents=rows))
-        stats, lookup = activity_statuses(page)
+        command = dict(
+            schema="orca-web.apexes/v1",
+            stale=False,
+            connection={"state": "connected"},
+            items=[],
+            unlinked=rows,
+        )
+        stats, lookup = activity_statuses(page, command)
         self.assertEqual(stats["running"], 2)
         self.assertEqual(
             stats["counts"],
@@ -55,8 +62,6 @@ class Activity(unittest.TestCase):
                 monitoring=1,
                 waiting=1,
                 blocked=1,
-                done=1,
-                sleeping=1,
                 unknown=1,
             ),
         )
@@ -67,38 +72,77 @@ class Activity(unittest.TestCase):
         self.assertNotIn("chat:agent-session:", str(stats))
         page["stale"] = True
         with self.assertRaises(ValueError):
-            activity_statuses(page)
+            activity_statuses(page, command)
 
     def test_order_across_worktrees(self):
         from activity import activity_statuses
 
-        def row(i, parent=None):
+        def row(i, mark="working"):
             return dict(
-                id=str(i),
-                mark="done",
-                agentType=str(i),
-                startedAt=f"2026-01-01T00:00:0{i}Z",
-                parent=dict(id=str(parent)) if parent else None,
+                id=str(i), mark=mark, agentType=str(i), since="2026-01-01T00:00:00Z"
+            )
+
+        def member(i, parent=None):
+            return dict(
+                kind="agent",
+                key=str(i),
+                agentId=str(i),
+                parentKey=parent,
+                model={"model": "test"},
+                title="worker",
             )
 
         page = self.page(
-            dict(id="a", agents=[row(1), row(2, 1), row(4, 2), row(7, 8)]),
-            dict(id="b", agents=[row(3, 1), row(5), row(6), row(8, 7)]),
+            dict(
+                id="a",
+                agents=[row(1, "done"), row(2, "sleeping"), row(4), row(7, "unknown")],
+            ),
+            dict(
+                id="b",
+                agents=[row(3), row(5, "done"), row(6, "unknown"), row(8, "waiting")],
+            ),
         )
-        stats, _ = activity_statuses(page)
+        command = dict(
+            schema="orca-web.apexes/v1",
+            stale=False,
+            connection={"state": "connected"},
+            items=[
+                dict(
+                    id="1",
+                    group="working",
+                    team=[
+                        member(2),
+                        member(4, "2"),
+                        member(3),
+                        member(5),
+                        dict(kind="dispatch", status="live", key="job"),
+                        member(8, "missing"),
+                    ],
+                ),
+                dict(id="6", group="sleeping", team=[]),
+            ],
+            unlinked=[dict(id="7")],
+        )
+        stats, _ = activity_statuses(page, command)
         self.assertEqual(
-            [(r["vendor"], r["depth"]) for r in stats["rows"]],
+            [(r["vendor"], r["depth"], r["dim"]) for r in stats["rows"]],
             [
-                ("6", 0),
-                ("5", 0),
-                ("1", 0),
-                ("3", 1),
-                ("2", 1),
-                ("4", 2),
-                ("8", 0),
-                ("7", 0),
+                ("1", 0, False),
+                ("2", 1, True),
+                ("4", 2, False),
+                ("3", 1, False),
+                ("8", 0, False),
+                ("7", 0, False),
             ],
         )
+        self.assertEqual(stats["running"], 3)
+        self.assertEqual(stats["rows"][0]["mark"], "done")
+        command["stale"] = True
+        with self.assertRaises(ValueError):
+            activity_statuses(page, command)
+        self.assertEqual(stats["rows"][2]["model"], "test")
+        self.assertTrue(stats["partial"])
+        self.assertEqual(stats["rows"][2]["since"], 1767225600)
 
     def test_missing_command_keeps_other_streams(self):
         import activity

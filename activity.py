@@ -1,6 +1,6 @@
 """Read-only observations of open turns, slots and relay envelopes."""
 
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime
 from http.client import HTTPConnection, HTTPException
 import json, sqlite3, subprocess, shutil, time
@@ -29,57 +29,38 @@ def relay_projects():
         db.close()
 
 
-def ordered_agents(entries):
-    """Apply orca-web orderAgents to the complete list, including cross-tree edges."""
-    first = {}
-    for i, (a, _) in enumerate(entries):
-        if a.get("id"):
-            first.setdefault(a["id"], i)
-    children = defaultdict(list)
-    linked = set()
-    for key, i in first.items():
-        parent = first.get((entries[i][0].get("parent") or {}).get("id"))
-        if parent is not None and parent != i:
-            children[parent].append(i)
-            linked.add(i)
-
-    def newest(i):
-        try:
-            return -datetime.fromisoformat(entries[i][0]["startedAt"]).timestamp()
-        except (ValueError, KeyError, TypeError):
-            return float("inf")
-
-    order = sorted(range(len(entries)), key=newest)
-    for i in order:
-        if i not in linked and i not in children:
-            yield i, 0
-    seen = set()
-    for root in order:
-        if root in linked or root not in children:
-            continue
-        stack = [(root, 0)]
-        while stack:
-            i, depth = stack.pop()
-            seen.add(i)
-            yield i, depth
-            stack.extend(
-                (child, depth + 1)
-                for child in reversed(sorted(children.get(i, []), key=newest))
-            )
-    for i in order:
-        if i in linked and i not in seen:
-            yield i, 0
+def command_order(command):
+    """Use the server's depth-first team order, even across worktrees."""
+    for apex in command["items"]:
+        yield apex["id"], None, apex, apex.get("group")
+        keys = {n["key"]: n["agentId"] for n in apex["team"] if n["kind"] == "agent"}
+        for node in apex["team"]:
+            if node["kind"] == "agent":
+                key = node["parentKey"]
+                yield (
+                    node["agentId"],
+                    apex["id"] if key is None else keys.get(key, ""),
+                    node,
+                    None,
+                )
+    for node in command["unlinked"]:
+        if node.get("kind") != "bundle":
+            yield node["id"], None, node, None
 
 
-def activity_statuses(page):
-    if (
-        page["schema"] != "orca-web.worktree-summary/v1"
-        or page["stale"]
-        or page["connection"]["state"] != "connected"
+def activity_statuses(page, command):
+    for data, schema in (
+        (page, "orca-web.worktree-summary/v1"),
+        (command, "orca-web.apexes/v1"),
     ):
-        raise ValueError("Orca summary unavailable")
+        if (
+            data["schema"] != schema
+            or data["stale"]
+            or data["connection"]["state"] != "connected"
+        ):
+            raise ValueError("Orca unavailable")
     registry = attribution.members()
-    entries = []
+    entries = {}
     for tree in page["worktrees"]:
         ctx = {}
         path = tree.get("path")
@@ -89,46 +70,89 @@ def activity_statuses(page):
             or (tree.get("project") or {}).get("name")
             or (project(path) if path else "unknown")
         )
-        entries.extend((a, repo) for a in tree["agents"])
-    rows = []
-    lookup = {}
-    counts = Counter()
-    running = 0
-    for i, depth in ordered_agents(entries):
-        agent, repo = entries[i]
+        for agent in tree["agents"]:
+            entries[agent["id"]] = agent, repo
+
+    rows, parents, lookup = {}, {}, {}
+    partial = False
+    for key, parent, node, group in command_order(command):
+        if key not in entries or key in rows:
+            partial = True
+            continue
+        agent, repo = entries[key]
         mark = agent.get("mark")
         if mark not in ("working", "blocked", "waiting", "done", "sleeping", "unknown"):
             mark = "unknown"
-        running += int(mark == "working")
         status = (
             "monitoring"
             if mark == "working" and agent.get("workingMode") == "monitoring"
             else mark
         )
-        counts[status] += 1
-        rows.append(
-            dict(
-                project=repo, vendor=agent.get("agentType"), status=status, depth=depth
+        # A coordinator can be done itself while its team is still working.
+        if group == "working" and status != "monitoring":
+            status = "working"
+        elif group == "sleeping":
+            status = "sleeping"
+        if parent is not None and parent not in rows:
+            parent = None
+            partial = True
+        parents[key] = parent
+        try:
+            since = int(
+                datetime.fromisoformat(
+                    agent.get("since") or node.get("stateStartedAt")
+                ).timestamp()
             )
+        except (TypeError, ValueError, OverflowError):
+            since = None
+        rows[key] = dict(
+            project=repo,
+            vendor=agent.get("agentType"),
+            mark=mark,
+            status=status,
+            group=group,
+            depth=rows[parent]["depth"] + 1 if parent else 0,
+            dim=status in ("done", "sleeping"),
+            name=(node.get("bot") or {}).get("name")
+            or node.get("botName")
+            or node.get("title"),
+            model=(node.get("model") or {}).get("model"),
+            since=since,
         )
-        key = agent.get("id") or ""
         if key.startswith("chat:agent-session:"):
             lookup[key.removeprefix("chat:agent-session:")] = dict(
                 status=status, project=repo
             )
-    return dict(counts=dict(counts), running=running, rows=rows), lookup
+    counts = Counter()
+    visible = set()
+    for key, row in rows.items():
+        if row["dim"]:
+            continue
+        counts[row["status"]] += 1
+        while key is not None and key not in visible:
+            visible.add(key)
+            key = parents[key]
+    return dict(
+        counts=dict(counts),
+        running=counts["working"] + counts["monitoring"],
+        rows=[row for key, row in rows.items() if key in visible],
+        partial=partial or len(rows) != len(entries),
+    ), lookup
 
 
 def read_activity():
-    connection = HTTPConnection("127.0.0.1", 8791, timeout=3)
-    try:
-        connection.request("GET", "/api/worktrees/summary")
-        response = connection.getresponse()
-        if response.status != 200:
-            raise ValueError("Orca summary unavailable")
-        return activity_statuses(json.load(response))
-    finally:
-        connection.close()
+    def get(path):
+        connection = HTTPConnection("127.0.0.1", 8791, timeout=3)
+        try:
+            connection.request("GET", path)
+            response = connection.getresponse()
+            if response.status != 200:
+                raise ValueError("Orca unavailable")
+            return json.load(response)
+        finally:
+            connection.close()
+
+    return activity_statuses(get("/api/worktrees/summary"), get("/api/apexes"))
 
 
 def agents(now, statuses):
