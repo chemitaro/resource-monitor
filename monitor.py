@@ -26,7 +26,7 @@ def connect(path):
 
 def aggregate(rows):
     out = {}
-    for key in rows[0]:
+    for key in dict.fromkeys(k for row in rows for k in row):
         if key in ("t", "seconds", "overlap", "observed", "pressure_seconds"):
             continue
         if key.endswith("_max"):
@@ -114,11 +114,17 @@ def trial(db, now):
         """select count(*),round(sum(json_extract(data,'$.used'))*100/sum(json_extract(data,'$.elapsed')),3),max(json_extract(data,'$.rss')),sum(json_extract(data,'$.elapsed')) from samples where step=10 and t>?""",
         (now - 86400,),
     ).fetchone()
+    steady_cpu, steady_seconds = db.execute(
+        """select round(100*sum(json_extract(data,'$.used'))/sum(json_extract(data,'$.elapsed')),3),sum(json_extract(data,'$.elapsed')) from samples where step=10 and t>? and json_extract(data,'$.initial')=0""",
+        (now - 86400,),
+    ).fetchone()
     ms = sorted(
         x for (x,) in db.execute("select ms from views where t>?", (now - 86400,))
     )
     return dict(
         samples=samples,
+        steady_cpu=steady_cpu,
+        steady_seconds=steady_seconds,
         cpu=cpu,
         rss=rss,
         seconds=seconds,
@@ -230,6 +236,7 @@ def run():
         threading.Thread(target=serve, args=(ip,), daemon=True).start()
     last = time.monotonic()
     cpu = sum(os.times()[:4])
+    initial = True
     tick = 0
     peak = 0
     seen = {}
@@ -253,7 +260,7 @@ def run():
                 overlap=int(bool(valid and pressure and len(b["agents"]) >= 2)),
                 free=round(psutil.virtual_memory().available / 2**30, 2),
                 swap=round(psutil.swap_memory().used / 2**30, 3),
-                **(slow or dict(gpu=None, temp=None, watts=None)),
+                **(slow or dict(gpu=None, cpu_temp=None, temp=None, watts=None)),
             )
         )
         peak = max(peak, psutil.Process().memory_info().rss)
@@ -276,11 +283,13 @@ def run():
                     db.execute("insert into successes values(?,?)", (k, at))
                     seen[k] = at
             row.update(
+                initial=int(initial),
                 used=used - cpu,
                 elapsed=start - last,
                 collector=round(100 * (used - cpu) / max(0.01, start - last), 3),
                 rss=round(peak / 2**20, 2),
             )
+            initial = not all(state.get(k + "_at") for k in "bcd")
             last, cpu = start, used
             peak = 0
             while requests:

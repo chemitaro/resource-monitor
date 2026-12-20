@@ -43,3 +43,9 @@ Codex、Claude、Antigravity CLI の既定のローカルログから直近7日�
 Codex の使用量記録、Claude の auth status、Antigravity の usage から確認できるプラン名を1時間ごとに読みます。MONITOR_PROJECT 配下の model-intel 料金台帳で価格が一意に決まる場合は公示月額を使い、未取得または複数候補の場合は Git 管理外の `~/.config/resource-monitor/subscriptions.json`（[ひな型](subscriptions.example.json)）の monthly を使います。plan は相違表示用です。各契約を別キーにする場合は provider、ログ root、Orca の account を追加し、ログルートが重ならないようにします。
 
 直前の週（reset がなければ直近7日の前の7日）の計測済み API 換算額と週換算した月額から倍率を求めます。対象外モデルがある場合は partial、設定と相違する場合は mismatch を付けます。契約の更新日は不要です。明細の保存は90日です。
+
+### 測定値の読み方
+
+- CPU は初回の履歴取り込みを含む全観測区間で判定します。補助表示の `steady_cpu` は各起動後に B・C・D が一度ずつ成功した次の区間から集計します。旧版で区分のない標本は全体だけに含めます。
+- `temp` は読み取った SMC センサーの最高点です。Mac16,10 では E/P コア群の有効なセンサー値の算術平均を `cpu_temp` にも出します。ほかの機種では平均を欠測とし、過去の最高点を平均に流用しません。
+- ロールには実際の Skill 呼び出しと SKILL.md の読み取りを使います。記録がなければセッション種別（Bot、サブエージェント、CLI 単発）を明示し、判別できなければ不明にします。Bot の作業場所は MONITOR_PROJECT 配下の content/knowledge/core-members.md の登録先に対応付けます。旧ログは先頭と Claude の末尾を各256 KiBまで一度読み、未帰属の明細だけを補います。

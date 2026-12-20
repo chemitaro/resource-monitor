@@ -333,7 +333,7 @@ const VENDORS = {
 };
 const vendorOf = (v) => VENDORS[String(v || "").toLowerCase()] || { name: String(v || "不明"), tool: "", c: "var(--s-other)" };
 const CATS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)", "var(--s7)"];
-const ROLE = { coordinate: "統括", specify: "仕様", implement: "実装", "final-quality-gate": "最終品質ゲート", "code-review": "コードレビュー", "spec-review": "仕様レビュー", unknown: "不明" };
+const ROLE = { bot: "Bot（作業場所）", subagent: "サブエージェント", exec: "CLI 単発", orchestration: "進行管理", "coding-task": "開発タスク", coordinate: "統括", specify: "仕様", implement: "実装", "final-quality-gate": "最終品質ゲート", "code-review": "コードレビュー", "spec-review": "仕様レビュー", unknown: "不明" };
 const roleName = (r) => ROLE[r] ? `${ROLE[r]}` : String(r);
 
 // ---------- state ----------
@@ -717,7 +717,8 @@ const METRICS = [
   { k: "free", label: "メモリ余力", unit: "GiB", d: 1 },
   { k: "swap", label: "Swap 使用", unit: "GiB", d: 2 },
   { k: "pressure", label: "メモリ圧迫", unit: "", d: 0, fixed: [0, 1] },
-  { k: "temp", label: "温度（SMC最高）", unit: "℃", d: 0 },
+  { k: "cpu_temp", label: "CPU温度（センサー平均）", unit: "℃", d: 1 },
+  { k: "temp", label: "SMC最高点", unit: "℃", d: 0 },
   { k: "watts", label: "電力", unit: "W", d: 0 },
 ];
 const tiles = new Map();
@@ -979,6 +980,7 @@ function renderStreams() {
   cards.push(el("article", { class: "card" }, cardHead("計測器の負荷", "直近24時間"),
     tr ? el("dl", { class: "kv kv--stack" },
       el("dt", null, "CPU（1コア基準）"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.cpu, 1) }, isNum(tr.cpu) ? `${n(tr.cpu, 2)}%` : "未測定"), " 目標 ≤1%"),
+      el("dt", null, "初回収集後のCPU"), el("dd", null, isNum(tr.steady_cpu) ? `${n(tr.steady_cpu, 2)}%・${dur(tr.steady_seconds)}` : "未測定"),
       el("dt", null, "RSS ピーク"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.rss, 100) }, isNum(tr.rss) ? `${n(tr.rss, 1)} MiB` : "未測定"), " 目標 ≤100MiB"),
       el("dt", null, "応答 p95"), el("dd", null, el("span", { class: "badge", "data-tone": judge(tr.p95, 200) }, isNum(tr.p95) ? `${n(tr.p95, 1)} ms` : "未測定"), ` 目標 ≤200ms・${n(tr.views)}件`),
       el("dt", null, "観測"), el("dd", null, `${dur(tr.seconds)}・${n(tr.samples)}標本`)) : el("p", { class: "empty" }, "未測定です。")));

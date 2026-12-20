@@ -44,7 +44,16 @@ def encode(state, row, t, db):
         },
         host={
             k: row.get(k)
-            for k in ("cpu", "free", "swap", "pressure", "gpu", "temp", "watts")
+            for k in (
+                "cpu",
+                "free",
+                "swap",
+                "pressure",
+                "gpu",
+                "cpu_temp",
+                "temp",
+                "watts",
+            )
         },
         agents=len(b["agents"]) if b.get("agents") != None else None,
         gemini=[b.get("busy"), b.get("capacity")],
