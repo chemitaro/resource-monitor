@@ -28,3 +28,15 @@ clang -dynamiclib -framework IOKit smc.c -o smc.dylib
 `.venv/bin/python launch.py` は起動中の Python と設定から LaunchAgent の plist を標準出力に生成します。運用担当がログインユーザーの LaunchAgents に保存し、launchctl bootstrap で読み込みます。更新時は bootout 後に入れ直します。既存の監視は停止しません。
 
 `/data` の trial は直近24時間の観測秒、標本数、終了した子を含むCPU時間比（1コア基準%）、1秒標本のプロセスRSS最大MiB、HTTP書き出しまでのp95ミリ秒と件数です。短命な子のRSS・ブラウザ描画時間は含みません。移行判断には別途実機での表示同等性と描画時間の確認が必要です。
+
+### 利用量
+
+Codex、Claude、Antigravity CLI の既定のローカルログから直近7日を集計し、Orca の週次残量とは分けて表示します。未対応のモデルや単価は換算しません。標準単価は usage.py の RATES（USD / 100万、2026-12-20 時点の参考値）を取り込み時に適用します。過去の単価変更、個別割引、特別なサービス階層は未補正です。
+
+状態ディレクトリの fees.json は任意です。契約IDごとに provider、ログの root、Orca の account、月額 monthly、契約開始 since（UTC秒）、入力の完全性を確認した場合の complete を指定します。既定では換算倍率を仮定しません。別契約には重ならないログルートと別の契約IDを使います。設定した提供元は指定したルートのみを読みます。初回取り込み前に対応を確認してください。
+
+```json
+{"codex":{"provider":"codex","account":"default","monthly":100,"since":1790000000,"complete":false}}
+```
+
+直前の完結週に価格不明がある場合や契約期間・週境界の根拠がない場合は $E が欠測です。明細の保存は90日です。

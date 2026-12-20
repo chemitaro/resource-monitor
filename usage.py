@@ -1,0 +1,366 @@
+"""Read only usage events. Cursors and events commit together per file."""
+
+import json, re, time, sqlite3, hashlib
+from datetime import datetime
+from pathlib import Path
+from monitor import DB, ROOT
+
+HOME = Path.home()
+ORCA = HOME / "Library/Application Support/orca"
+WEEK = 604800
+RATES = {
+    "gemini-4-neon": (3, 0.15, None, None, 15),
+    "claude-haiku-5-5": (0.1, 0.01, 0.125, 0.2, 0.5),
+    "gpt-6.3-astra": (8, 0.4, None, None, 40),
+    "gpt-6.2-astra": (8, 0.4, None, None, 40),
+    "gpt-6.2-sol": (2, 0.1, None, None, 10),
+    "gpt-6-luna": (0.1, None, None, None, 0.5),
+    "claude-opus-5-5": (4, 0.2, 5, 8, 20),
+    "claude-sonnet-5-5": (2, 0.1, 2.5, 4, 10),
+    "claude-fable-5-2": (8, 0.2, 10, 16, 40),
+}
+
+
+def price(model, normal, read, short, long, out):
+    if model and model.startswith("gemini-4-neon-"):
+        model = "gemini-4-neon"
+    rates = RATES.get(model)
+    if model == "gpt-6.3-astra" and normal + read > 272000:
+        rates = (16, 0.8, None, None, 60)
+    if not rates:
+        return None
+    values = list(zip((normal, read, short, long, out), rates))
+    if any(n and rate is None for n, rate in values):
+        return None
+    return sum(n * rate for n, rate in values if n) / 1e6
+
+
+def leverage(api, monthly):
+    return api / (monthly * 12 / 52) if api and monthly else None
+
+
+def window(points, now):
+    valid = []
+    for t, v, r in sorted(points):
+        if not r or t > now or not 0 <= v <= 100:
+            continue
+        if valid and (abs(valid[0][2] - r) > 120 or t >= valid[0][2]):
+            valid = []
+        if t < r:
+            valid.append((t, v, r))
+    if valid and now >= valid[0][2]:
+        valid = []
+    reset = valid[0][2] if valid else None
+    curve = [
+        [t, 100 - v] for t, v, r in valid if abs(r - reset) <= 120 and t >= reset - WEEK
+    ]
+    speed = left = allowed = None
+    if curve:
+        t, left = curve[-1]
+        prev = next((p for p in reversed(curve[:-1]) if t - p[0] >= 900), None)
+        if now - t > 7200:
+            left = None
+        if left != None:
+            allowed = round(left * 86400 / (reset - now), 3)
+            if (
+                prev
+                and t - prev[0] <= 7200
+                and prev[1] >= left
+                and prev[1] > 0
+                and all(
+                    b[1] <= a[1] and b[0] - a[0] <= 7200
+                    for a, b in zip(curve, curve[1:])
+                    if a[0] >= prev[0]
+                )
+            ):
+                speed = round((prev[1] - left) * WEEK / (100 * (t - prev[0])), 2)
+    return dict(
+        reset=reset,
+        remaining=left,
+        speed=speed,
+        allowed_pct_day=allowed,
+        asof=curve[-1][0] if curve else None,
+        source="orca-usage-readings",
+        points=curve,
+    )
+
+
+def project(path):
+    parts = Path(path).parts
+    if "orca" in parts and "worktrees" in parts:
+        i = parts.index("orca") + 1
+        if i < len(parts):
+            return parts[i]
+    for p in (Path(path), *Path(path).parents):
+        if (p / ".git").exists():
+            return p.name
+    return "unknown"
+
+
+def stamp(s):
+    return int(datetime.fromisoformat(s).timestamp())
+
+
+def init(db):
+    db.executescript("""
+    create table if not exists cursor(id text primary key,pos integer,ctx text);
+    create table if not exists events(id text primary key,t integer,vendor text,sid text,project text,role text,issue text,model text,tokens integer,cache integer,a real,normal integer,short integer,long integer,output integer);
+    create index if not exists by_time on events(t);
+    """)
+
+
+def ingest(db, path, vendor, contract=None):
+    contract = contract or vendor
+    ident = hashlib.sha256(
+        (str(path) + ":" + str(path.stat().st_ino)).encode()
+    ).hexdigest()
+    pos, ctx = db.execute(
+        "select pos,ctx from cursor where id=?", (ident,)
+    ).fetchone() or (0, "{}")
+    if path.stat().st_size == pos:
+        return
+    if path.stat().st_size < pos:
+        pos, ctx = 0, "{}"
+    c = json.loads(ctx)
+    with path.open("rb") as f, db:
+        f.seek(pos)
+        while line := f.readline():
+            if not line.endswith(b"\n"):
+                break
+            pos = f.tell()
+            if db.in_transaction and pos // 4194304 != (pos - len(line)) // 4194304:
+                snapshot = {k: v for k, v in c.items() if k != "branch"}
+                snapshot["branch"] = (
+                    re.search(r"iss-\d+", c.get("branch") or "") or [""]
+                )[0]
+                db.execute(
+                    "insert or replace into cursor values(?,?,?)",
+                    (ident, pos - len(line), json.dumps(snapshot)),
+                )
+                db.commit()
+            if (
+                vendor == "codex"
+                and not any(
+                    x in line[:200]
+                    for x in [b"session_meta", b"turn_context", b"token_count"]
+                )
+                and b"SKILL.md" not in line
+            ):
+                continue
+            try:
+                d = json.loads(line)
+                p = d.get("payload") or {}
+                typ = d.get("type")
+                if typ == "session_meta" and p.get("cwd"):
+                    c = dict(
+                        fork=bool(p.get("forked_from_id") or p.get("forked_from")),
+                        sid=p["id"],
+                        project=project(p["cwd"]),
+                        branch=(p.get("git") or {}).get("branch", ""),
+                    )
+                    continue
+                if typ == "turn_context":
+                    c["model"] = p.get("model")
+                    continue
+                if b"SKILL.md" in line:
+                    commands = [
+                        p.get("arguments", "")
+                        if p.get("type") == "function_call"
+                        else p.get("input", "")
+                        if p.get("type") == "custom_tool_call"
+                        else ""
+                    ]
+                    commands.extend(
+                        str(x.get("input", {}))
+                        for x in d.get("message", {}).get("content", [])
+                        if isinstance(x, dict) and x.get("type") == "tool_use"
+                    )
+                    for command in commands:
+                        if not re.search(r"\b(cat|head|sed|read_file|Read)\b", command):
+                            continue
+                        match = re.search(
+                            r"/(coordinate|specify|implement|final-quality-gate|code-review|spec-review)/SKILL.md",
+                            command,
+                        )
+                        if match:
+                            c["role"] = match[1]
+                if vendor == "codex":
+                    if p.get("type") != "token_count" or not p.get("info"):
+                        continue
+                    info = p["info"]
+                    total = info["total_token_usage"]["total_tokens"]
+                    if total <= c.get("total", 0):
+                        continue
+                    first = "total" not in c
+                    c["total"] = total
+                    if first and c.get("fork"):
+                        continue
+                    u = info["last_token_usage"]
+                    read = u.get("cached_input_tokens", 0)
+                    counts = (
+                        u["input_tokens"] - read,
+                        read,
+                        u.get("cache_write_input_tokens", 0),
+                        0,
+                        u["output_tokens"],
+                    )
+                    key = c["sid"] + ":" + str(total)
+                elif vendor == "claude":
+                    if typ != "assistant":
+                        continue
+                    msg = d["message"]
+                    u = msg["usage"]
+                    if "project" not in c:
+                        c["project"] = project(d.get("cwd", ""))
+                    c.update(
+                        model=msg["model"], sid=path.stem, branch=d.get("gitBranch", "")
+                    )
+                    long = (u.get("cache_creation") or {}).get(
+                        "ephemeral_1h_input_tokens", 0
+                    )
+                    counts = (
+                        u["input_tokens"],
+                        u.get("cache_read_input_tokens", 0),
+                        u.get("cache_creation_input_tokens", 0) - long,
+                        long,
+                        u["output_tokens"],
+                    )
+                    key = msg["id"]
+                    if c.get("model") == "<synthetic>":
+                        continue
+                else:
+                    if typ != "PLANNER_RESPONSE" or "input_tokens" not in d:
+                        continue
+                    c.update(model=d.get("model"), sid=path.parents[2].name)
+                    counts = (
+                        d["input_tokens"],
+                        d.get("cache_read_tokens", 0),
+                        0,
+                        0,
+                        d["output_tokens"],
+                    )
+                    key = c["sid"] + ":" + str(d["step_index"])
+                t = stamp(d.get("timestamp") or d["created_at"])
+                issue = re.search(r"iss-\d+", c.get("branch") or "")
+                if min(counts) < 0:
+                    continue
+                db.execute(
+                    "insert or ignore into events values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        vendor + ":" + key,
+                        t,
+                        contract,
+                        c["sid"],
+                        c.get("project", "unknown"),
+                        c.get("role", "unknown"),
+                        issue[0] if issue else "-",
+                        c.get("model"),
+                        sum(counts),
+                        counts[1],
+                        price(c.get("model"), *counts),
+                        counts[0],
+                        *counts[2:],
+                    ),
+                )
+            except (KeyError, ValueError, TypeError, AttributeError):
+                continue
+        c["branch"] = (re.search(r"iss-\d+", c.get("branch") or "") or [""])[0]
+        db.execute(
+            "insert or replace into cursor values(?,?,?)", (ident, pos, json.dumps(c))
+        )
+
+
+def collect():
+    now = int(time.time())
+    db = sqlite3.connect(DB, timeout=20)
+    init(db)
+    db.execute("pragma cache_size=-2048")
+    errors = []
+    fees = ROOT / "fees.json"
+    plans = json.loads(fees.read_text()) if fees.exists() else {}
+    contracts = {}
+    for vendor, base, pattern in [
+        ("codex", ".codex/sessions", "*/*/*/*.jsonl"),
+        ("claude", ".claude/projects", "*/**/*.jsonl"),
+        (
+            "antigravity",
+            ".gemini/antigravity-cli/brain",
+            "*/.system_generated/logs/transcript_full.jsonl",
+        ),
+    ]:
+        sources = {
+            k: v for k, v in plans.items() if v.get("provider", k) == vendor
+        } or {vendor: {}}
+        for contract, fee in sources.items():
+            contracts[contract] = vendor
+            folder = Path(fee.get("root", HOME / base)).expanduser()
+            if not folder.is_dir():
+                errors.append(contract)
+                continue
+            for path in folder.glob(pattern):
+                try:
+                    if path.stat().st_mtime >= now - 2 * WEEK:
+                        ingest(db, path, vendor, contract)
+                except OSError:
+                    if contract not in errors:
+                        errors.append(contract)
+    try:
+        data = json.loads((ORCA / "orca-usage-readings.json").read_text())["series"]
+    except (OSError, ValueError, KeyError):
+        data = {}
+        errors.append("quota")
+    windows = {}
+    rows = []
+    for contract, vendor in contracts.items():
+        fee = plans.get(contract, {})
+        account = fee.get("account", "default")
+        name = "gemini-weekly" if vendor == "antigravity" else "weekly"
+        w = windows[contract] = window(
+            data.get(f"local|{vendor}|{account}|{name}", {}).get("points", []), now
+        )
+        start = w["reset"] - WEEK if w["reset"] else now - WEEK
+
+        a, n, priced = db.execute(
+            "select sum(a),count(*),count(a) from events where vendor=? and t>=? and t<?",
+            (contract, start - WEEK, start),
+        ).fetchone()
+        L = w["L"] = (
+            leverage(a, fee.get("monthly"))
+            if n == priced
+            and fee.get("since", now) <= start - WEEK
+            and w["reset"]
+            and contract not in errors
+            and fee.get("complete")
+            and any(
+                r and abs(r - start) <= 120 and t < start
+                for t, _, r in data.get(f"local|{vendor}|{account}|{name}", {}).get(
+                    "points", []
+                )
+            )
+            else None
+        )
+        for r in db.execute(
+            "select sid,project,role,issue,t/3600*3600,sum(tokens),sum(cache),sum(a),count(*)-count(a) from events where vendor=? and t>=? group by 1,2,3,4,5",
+            (contract, now - WEEK),
+        ):
+            sid, repo, role, issue, t, tokens, cache, a, missing = r
+            rows.append(
+                dict(
+                    sid=sid,
+                    project=repo,
+                    role=role,
+                    issue=issue,
+                    t=t,
+                    tokens=tokens,
+                    cache=cache,
+                    a=a,
+                    e=a / L if a != None and L else None,
+                    missing=missing,
+                    vendor=vendor,
+                    contract=contract,
+                )
+            )
+    with db:
+        db.execute("delete from events where t<?", (now - 90 * 86400,))
+    db.close()
+    return dict(windows=windows, rows=rows, at=now, errors=errors)
