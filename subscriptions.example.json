@@ -1,5 +1,5 @@
 {
-  "codex": {"monthly": null, "renewal": null, "complete": false},
-  "claude": {"monthly": null, "renewal": null, "complete": false},
-  "antigravity": {"monthly": null, "renewal": null, "complete": false}
+  "codex": {"monthly": null, "plan": null},
+  "claude": {"monthly": null, "plan": null},
+  "antigravity": {"monthly": null, "plan": null}
 }
