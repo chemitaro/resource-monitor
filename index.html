@@ -523,15 +523,23 @@ function renderBurn() {
   const head = el("div", { class: "card__head" }, el("h3", { class: "card__title" }, "週次バーンダウン"), el("span", { class: "card__meta" }, "横軸 0〜7日・縦軸 残量"));
   if (!list.length) return fill(card, head, el("p", { class: "empty" }, data.c === undefined ? "収集を待っています（5分ごと）。" : "週次の残量を取得できていません。"));
   const series = list.map(({ v, w, dash }) => {
-    const pts = (w.points || []).filter((p) => isNum(p[0]) && isNum(p[1]) && isNum(w.reset)).map(([pt, left]) => [7 - (w.reset - pt) / DAY, left]);
+    // pts keep the observation time as a third element; only real observations go in pts.
+    const pts = (w.points || []).filter((p) => isNum(p[0]) && isNum(p[1]) && isNum(w.reset)).map(([pt, left]) => [7 - (w.reset - pt) / DAY, left, pt]);
+    const carry = w.carry === true;
     const parts = []; let cur = [];
     for (let i = 0; i < pts.length; i++) {
       // Same rules as the backend: a gap over 7200 s or a reversal (remaining goes up) ends the line.
-      if (i && ((w.points[i][0] - w.points[i - 1][0]) > 7200 || pts[i][1] > pts[i - 1][1])) { parts.push(cur); cur = []; }
+      // A carried window (w.carry) holds the remaining between observations, so only a reversal ends it.
+      if (i && ((!carry && (pts[i][2] - pts[i - 1][2]) > 7200) || pts[i][1] > pts[i - 1][1])) { parts.push(cur); cur = []; }
+      // Carried: draw a step (hold the previous value until the next observation) instead of a slope.
+      else if (i && carry) cur.push([pts[i][0], pts[i - 1][1]]);
       cur.push(pts[i]);
     }
+    // Carried: hold the last observed value up to now; the end dot stays on the last real observation.
+    const nowX = isNum(w.reset) ? Math.min(7, 7 - (w.reset - t) / DAY) : null;
+    if (carry && cur.length && isNum(nowX) && nowX > cur[cur.length - 1][0]) cur.push([nowX, cur[cur.length - 1][1]]);
     parts.push(cur);
-    return { color: v.c, dash, parts, end: pts.length && isNum(w.remaining) ? pts[pts.length - 1] : null, pts };
+    return { color: v.c, dash, parts, end: pts.length && isNum(w.remaining) ? pts[pts.length - 1] : null, pts, carry, nowX };
   });
   const chart = lineChart({
     series, x0: 0, x1: 7, y0: 0, y1: 100, h: 230, w: widthOf(card),
@@ -542,9 +550,12 @@ function renderBurn() {
       if (x < 0 || x > 7) return null;
       const lines = [`${x.toFixed(1)}日目`];
       list.forEach(({ v, w }, i) => {
-        const p = nearest(series[i].pts, x, 0.25);
+        const s = series[i], p = nearest(s.pts, x, 0.25);
         const days = isNum(w.reset) ? `リセットまで ${(Math.max(0, w.reset - now()) / DAY).toFixed(1)}日` : "リセット時刻 不明";
-        lines.push(`${v.name}: ${p ? `残 ${p[1].toFixed(1)}%` : "この時点の観測なし"} ・ ${days}`);
+        // Carried windows: away from an observation, show the held value with the time it was actually observed.
+        const held = !p && s.carry && isNum(s.nowX) && x <= s.nowX ? s.pts.filter((q) => q[0] <= x).pop() : null;
+        const val = p ? `残 ${p[1].toFixed(1)}%（実測 ${when(p[2])}）` : held ? `残 ${held[1].toFixed(1)}%（据え置き・最新の実測 ${when(held[2])}）` : "この時点の観測なし";
+        lines.push(`${v.name}: ${val} ・ ${days}`);
       });
       lines.push(`理想線: ${(100 - x / 7 * 100).toFixed(1)}%`);
       return lines;
@@ -559,7 +570,8 @@ function renderBurn() {
       " ・ ", isNum(w.reset) ? `リセットまで ${(Math.max(0, w.reset - t) / DAY).toFixed(1)}日` : "リセット時刻 不明",
       saturated(w) ? " ・ 上限に到達（飽和）" : "",
       w.partial === true ? " ・ 換算は部分額" : "",
-      isNum(w.asof) && t - w.asof > 3600 ? ` ・ 観測 ${ago(w.asof)}` : ""))));
+      isNum(w.asof) && (w.carry === true || t - w.asof > 3600) ? ` ・ ${w.carry === true ? "最新の実測" : "観測"} ${ago(w.asof)}` : "",
+      w.carry === true ? " ・ 観測の間は据え置き" : ""))));
   fill(card, head, chart, legend, more("リポジトリ・ロール・時系列の内訳", () => burnDetail(list)));
 }
 function burnDetail(list) {
@@ -571,16 +583,17 @@ function burnDetail(list) {
       el("dl", { class: "kv" },
         el("dt", null, "プラン"), el("dd", null, planText(w) || "未取得", w.mismatch === true ? [" ", el("span", { class: "badge", "data-tone": "warn" }, "設定と相違")] : null),
         el("dt", null, "残量"), el("dd", null, isNum(w.remaining) ? `${n(w.remaining, 1)}%${saturated(w) ? "（上限に到達・飽和）" : ""}` : "欠測"),
-        el("dt", null, "速度"), el("dd", null, isNum(w.speed) ? `${n(w.speed, 2)}x（理想 1.0x）` : "針なし（同じ窓で15分以上の観測差がない）"),
+        el("dt", null, "速度"), el("dd", null, isNum(w.speed) ? `${n(w.speed, 2)}x（理想 1.0x）` : "針なし（同じ窓で15分以上の観測差がない）", w.carry === true ? "。最大24時間の観測差から出します" : ""),
+        w.carry === true ? [el("dt", null, "観測の間"), el("dd", null, "同じ週次窓の観測の間は直前の残量を据え置きます（2時間の空白でも線をつなぎます）")] : null,
         el("dt", null, "許容速度"), el("dd", null, isNum(w.allowed_pct_day) ? `${n(w.allowed_pct_day, 1)}%/日` : "—"),
         el("dt", null, "リセット"), el("dd", null, when(w.reset)),
-        el("dt", null, "観測"), el("dd", null, `${when(w.asof)}（${ago(w.asof)}）`),
+        el("dt", null, w.carry === true ? "最新の実測" : "観測"), el("dd", null, `${when(w.asof)}（${ago(w.asof)}）`),
         el("dt", null, "倍率 L"), el("dd", null, isNum(w.L) ? `${n(w.L, 1)}倍` : "未確定（$E は出しません）"),
         w.partial === true ? [el("dt", null, "換算"), el("dd", null, el("span", { class: "badge", "data-tone": "warn" }, "部分額"), " 未換算の利用を含む換算済み小計です")] : null,
         el("dt", null, "出所"), el("dd", null, w.source || "—")),
       usageTable(rs, (r) => `${r.project} / ${roleName(r.role)}`, "リポジトリ / ロール", 12),
       hourlyBars(rs));
-  }), el("p", { class: "small muted", style: "margin:0" }, "線は同じ週次窓の観測を結び、2時間を超える観測の空白と、残量が増える逆行ではつなぎません。"));
+  }), el("p", { class: "small muted", style: "margin:0" }, "線は同じ週次窓の観測を結び、2時間を超える観測の空白と、残量が増える逆行ではつなぎません。据え置きの契約（Anthropic）は空白でもつなぎ、逆行でだけ切ります。"));
 }
 function renderSpeed() {
   const card = $("card-speed"), list = windowList();
@@ -625,68 +638,108 @@ function speedDetail(list) {
 
 // ---------- B: Gemini, Dot, human tasks ----------
 function cardHead(title, meta) { return el("div", { class: "card__head" }, el("h3", { class: "card__title" }, title), meta ? el("span", { class: "card__meta" }, meta) : null); }
+const missing = (v) => v === undefined ? "収集を待っています（1分ごと）。" : "欠測（取得できませんでした）。";
+const secText = (v) => isNum(v) ? dur(v) : "欠測";
+const cnt = (v) => isNum(v) ? n(v) : "欠測";
 function renderGemini() {
-  const card = $("card-gemini"), b = data.b;
+  const card = $("card-gemini"), b = data.b, g = b && b.gemini;
   const head = cardHead("Gemini Web の枠", b ? `観測 ${ago(data.b_at)}` : null);
   if (!b) return fill(card, head, el("p", { class: "empty" }, data.b === undefined ? "収集を待っています（1分ごと）。" : "取得に失敗しました。"));
   const busy = b.busy, cap = b.capacity;
   const tone = isNum(busy) && isNum(cap) && cap > 0 ? (busy >= cap ? "danger" : busy / cap >= 0.67 ? "warn" : "ok") : null;
   fill(card, head,
     el("div", { class: "big" }, isNum(busy) ? n(busy) : "—", el("small", null, ` / ${isNum(cap) ? n(cap) : "—"} 枠`)),
-    el("div", null, tone ? el("span", { class: "badge", "data-tone": tone }, tone === "danger" ? "満杯" : tone === "warn" ? "混雑" : "空きあり") : el("span", { class: "badge" }, "枠数 欠測")),
-    slotsChart(cap),
-    more("占有の推移と実行中の依頼", geminiDetail));
+    el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" },
+      tone ? el("span", { class: "badge", "data-tone": tone }, tone === "danger" ? "満杯" : tone === "warn" ? "混雑" : "空きあり") : el("span", { class: "badge" }, "枠数 欠測"),
+      g ? el("span", { class: "badge" }, `24時間の最大 ${isNum(g.peak) ? n(g.peak) : "欠測"}枠`) : null,
+      g ? el("span", { class: "badge", "data-tone": isNum(g.limit_seconds) && g.limit_seconds > 0 ? "warn" : null }, `上限到達 ${secText(g.limit_seconds)}`) : null,
+      g && g.partial === true ? el("span", { class: "badge", "data-tone": "warn" }, "一部欠測") : null),
+    g ? slotsChart(cap) : el("p", { class: "small muted", style: "margin:0" }, `依頼の記録：${missing(g)}`),
+    g ? el("dl", { class: "kv" },
+      el("dt", null, "段階の平均（24時間）"), el("dd", null, `開始待ち ${secText(g.wait)} ・ 作業 ${secText(g.work)} ・ 解放 ${secText(g.release)}`),
+      el("dt", null, "送信の準備（7日・依頼数）"), el("dd", null, cnt(g.attempts)),
+      el("dt", null, "送信の結果（7日・実行数）"), el("dd", null, `送信済み ${cnt(g.sent)} ・ 未送信 ${cnt(g.not_sent)} ・ 送信不明 ${cnt(g.unknown)} ・ 本人確認 ${cnt(g.human)}`)) : null,
+    g ? more("占有の推移と7日の内訳", geminiDetail) : null);
 }
-function slotParts(cap) {
-  const s = Array.isArray(data.slots) ? data.slots : [];
-  const diffs = s.slice(1).map((p, i) => p[0] - s[i][0]).sort((a, b) => a - b);
-  const limit = Math.max(180, 3 * (diffs[Math.floor(diffs.length / 2)] || 60));
-  const parts = []; let cur = [];
-  for (let i = 0; i < s.length; i++) {
-    const [t, v] = s[i];
-    if (!isNum(v) || (i && t - s[i - 1][0] > limit)) { if (cur.length) parts.push(cur); cur = []; }
-    if (isNum(v)) cur.push([t, v]);
+// Occupancy over the last 24 h, rebuilt from request intervals: +1 at each start, -1 at each end (open ones run to now).
+function slotParts() {
+  const g = data.b && data.b.gemini, t = now(), t0 = t - DAY;
+  const iv = g && Array.isArray(g.intervals) ? g.intervals : [];
+  const ev = [];
+  for (const r of iv) {
+    if (!Array.isArray(r) || !isNum(r[0])) continue;
+    const a = Math.max(t0, r[0]), z = Math.min(t, isNum(r[1]) ? r[1] : t);
+    if (z < t0 || a > t || z < a) continue;
+    ev.push([a, 1], [z, -1]);
   }
-  if (cur.length) parts.push(cur);
-  return parts;
+  // Ends and starts at the same instant are summed first, so a hand-over never draws a momentary false peak.
+  const net = new Map();
+  for (const [x, d] of ev) net.set(x, (net.get(x) || 0) + d);
+  const pts = [[t0, 0]]; let v = 0;
+  for (const x of [...net.keys()].sort((p, q) => p - q)) { const d = net.get(x); if (!d) continue; pts.push([x, v]); v += d; pts.push([x, v]); }
+  pts.push([t, v]);
+  return [pts];
 }
 function slotsChart(cap, h = 90, w = widthOf($("card-gemini"))) {
-  const t = now(), parts = slotParts(cap);
-  if (!parts.length) return el("p", { class: "small muted", style: "margin:0" }, "24時間の占有推移はまだありません。");
-  const top = Math.max(isNum(cap) ? cap : 0, 1, ...parts.flat().map((p) => p[1]));
+  const t = now(), parts = slotParts();
+  const g = data.b && data.b.gemini;
+  const top = Math.max(isNum(cap) ? cap : 0, 1, g && isNum(g.peak) ? g.peak : 0, ...parts.flat().map((p) => p[1]));
+  const flat = parts.flat();
+  const at = (x) => { let v = null; for (const p of flat) { if (p[0] <= x) v = p[1]; else break; } return v; };
   return lineChart({
     series: [{ color: "var(--s1)", parts }], x0: t - DAY, x1: t, y0: 0, y1: top, h, w,
+    ideal: isNum(cap) ? [[t - DAY, cap], [t, cap]] : null,
     xTicks: [t - DAY, t - DAY / 2, t], yTicks: [0, top], xFmt: (x) => x === t ? "今" : `-${Math.round((t - x) / 3600)}時間`, yFmt: (y) => n(y),
-    tipFor: (x) => { const p = nearest(parts.flat(), x, 400); return p ? [when(p[0]), `占有 ${n(p[1])} 枠`] : null; },
+    tipFor: (x) => { if (x < t - DAY || x > t) return null; const v = at(x); return v == null ? null : [when(x), `占有 ${n(v)} 枠`]; },
   });
 }
 function geminiDetail() {
-  const b = data.b || {};
-  const runs = Array.isArray(b.runs) ? b.runs : [];
-  openSheet("Gemini Web の枠", el("div", null, el("h4", null, "占有の推移（24時間）"), slotsChart(b.capacity, 160, sheetW())),
-    el("div", null, el("h4", null, `実行中の依頼（${runs.length}件）`),
-      runs.length ? el("ul", { class: "rows" }, runs.map((r) => el("li", null, el("span", { class: "mono" }, r.id), el("span", { class: "grow" }, r.kind || "種類不明"), el("span", { class: "end muted" }, r.started ? `開始 ${String(r.started)}` : "")))) : el("p", { class: "empty" }, "実行中の依頼はありません。")),
-    el("p", { class: "small muted", style: "margin:0" }, "枠数は queue-limits.json の設定値です。開始待ちの時間は計測しません。"));
+  const g = (data.b && data.b.gemini) || {};
+  const fails = g.failures && typeof g.failures === "object" ? Object.entries(g.failures).sort((a, b) => b[1] - a[1]) : null;
+  openSheet("Gemini Web の枠", el("div", null, el("h4", null, "占有の推移（24時間・依頼の開始と終了から）"), slotsChart(data.b && data.b.capacity, 160, sheetW()),
+      el("p", { class: "small muted", style: "margin:0" }, "点線は設定の枠数です。")),
+    el("div", null, el("h4", null, "直近24時間"), el("dl", { class: "kv" },
+      el("dt", null, "最大の同時数"), el("dd", null, isNum(g.peak) ? `${n(g.peak)}枠` : "欠測"),
+      el("dt", null, "上限に達していた時間"), el("dd", null, secText(g.limit_seconds)),
+      el("dt", null, "開始待ちの平均"), el("dd", null, secText(g.wait)),
+      el("dt", null, "作業の平均"), el("dd", null, secText(g.work)),
+      el("dt", null, "解放の平均"), el("dd", null, secText(g.release)))),
+    el("div", null, el("h4", null, "直近7日"), el("dl", { class: "kv" },
+      el("dt", null, "依頼（通常実行のあるもの）"), el("dd", null, cnt(g.requests)),
+      el("dt", null, "送信の準備（依頼数）"), el("dd", null, cnt(g.attempts)),
+      el("dt", null, "送信済み（実行数）"), el("dd", null, cnt(g.sent)),
+      el("dt", null, "未送信（実行数）"), el("dd", null, cnt(g.not_sent)),
+      el("dt", null, "送信不明（実行数）"), el("dd", null, cnt(g.unknown)),
+      el("dt", null, "本人の確認が必要"), el("dd", null, cnt(g.human)),
+      el("dt", null, "失敗"), el("dd", null, fails ? (fails.length ? fails.map(([k, c]) => `${k} ${n(c)}`).join("・") : "なし") : "欠測"))),
+    el("p", { class: "small muted", style: "margin:0" }, `枠数は queue-limits.json の設定値です。7日の件数は予行（dry_run）と復旧（recover）を除く通常実行です。送信の準備は依頼ごと、送信の結果は実行ごとに数えるため、割合にはしません。${g.partial === true ? "記録の一部を読めず、値は読めた分の集計です。" : ""}`));
 }
-const DOT_TONE = { "完了": "ok", "進行中": "note", "質問": "warn", "受付": "tip" };
 function renderDot() {
-  const card = $("card-dot"), b = data.b;
-  const head = cardHead("Dot の依頼", b ? `観測 ${ago(data.b_at)}` : null);
+  const card = $("card-dot"), b = data.b, r = b && b.relay;
+  const head = cardHead("Dot の依頼（relay）", b ? `観測 ${ago(data.b_at)}` : null);
   if (!b) return fill(card, head, el("p", { class: "empty" }, data.b === undefined ? "収集を待っています（1分ごと）。" : "取得に失敗しました。"));
-  const list = Array.isArray(b.dot) ? b.dot : null;
-  const counts = {};
-  for (const [, s] of list || []) counts[s] = (counts[s] || 0) + 1;
+  if (!r) return fill(card, head, el("p", { class: "empty" }, `relay の記録：${missing(r)}`));
+  const span = relaySpan(r);
+  const products = Array.isArray(r.products) ? r.products : [];
   fill(card, head,
-    el("div", { class: "big" }, isNum(b.running) ? n(b.running) : "—", el("small", null, "件 未完了")),
-    el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" }, list ? Object.entries(counts).map(([s, c]) => el("span", { class: "badge", "data-tone": DOT_TONE[s] || "tip" }, `${s} ${c}`)) : el("span", { class: "badge" }, "依頼の記録 欠測"),
-      el("span", { class: "badge" }, isNum(b.completed) ? `本日完了 ${b.completed}` : "本日完了 欠測")),
-    list && list.length ? el("ul", { class: "rows" }, list.slice(0, 4).map(([id, s]) => el("li", null, el("span", { class: "mono" }, id), el("span", { class: "end" }, el("span", { class: "badge", "data-tone": DOT_TONE[s] || "tip" }, s))))) : null,
-    list && list.length > 4 ? more(`依頼別の状態（直近${list.length}件）`, dotDetail) : null);
+    el("div", { class: "big" }, n(r.requests), el("small", null, "件の依頼"), el("small", null, ` ・ 完了 ${n(r.completed)}`)),
+    el("div", { style: "display:flex;flex-wrap:wrap;gap:6px" },
+      el("span", { class: "badge" }, span),
+      el("span", { class: "badge", "data-tone": isNum(r.open) && r.open > 0 ? "note" : null, title: "完了の記録がない依頼。滞留の確認用で、実行中とは限りません" }, `未完了の記録 ${n(r.open)}`),
+      r.partial === true ? el("span", { class: "badge", "data-tone": "warn" }, "一部欠測") : null),
+    products.length ? el("ul", { class: "rows" }, products.slice(0, 4).map(productRow)) : null,
+    el("p", { class: "small muted", style: "margin:0" }, "Dot の処理時間・同時数・トークンは不明です。週次契約の残量とは別に数えます。"),
+    products.length > 4 ? more(`プロダクト別（${products.length}件）`, dotDetail) : null);
 }
+// relay logs carry no timestamps, so the weekly span is unknown and every record is counted.
+const relaySpan = (r) => r.week === true ? "直近7日" : "週次 不明（relay のログに時刻なし・全記録を数えます）";
+const projName = (p) => p && p !== "unknown" ? String(p) : "プロジェクト未確定（unknown）";
+const productRow = (p) => el("li", null, el("span", { class: "grow" }, projName(p.project)), el("span", { class: "end num" }, `${n(p.requests)}件 ・ 完了 ${n(p.completed)}`));
 function dotDetail() {
-  const list = (data.b && data.b.dot) || [];
-  openSheet("Dot の依頼別の状態", el("p", { class: "small muted", style: "margin:0" }, "新しい順。依頼IDの先頭8文字です。本日完了は時刻のない記録があるため欠測として扱います。"),
-    el("ul", { class: "rows" }, list.map(([id, s]) => el("li", null, el("span", { class: "mono" }, id), el("span", { class: "end" }, el("span", { class: "badge", "data-tone": DOT_TONE[s] || "tip" }, s))))));
+  const r = (data.b && data.b.relay) || {};
+  const products = Array.isArray(r.products) ? r.products : [];
+  openSheet("Dot の依頼（プロダクト別）", el("p", { class: "small muted", style: "margin:0" }, `${relaySpan(r)}の件数です。未完了の記録は滞留の確認用で、実行中とは限りません。プロジェクト未確定（unknown）は依頼元のセッションをプロジェクトに結べなかった依頼です。`),
+    el("ul", { class: "rows" }, products.map(productRow)));
 }
 function todosUrl() {
   const u = new URL(location.href);

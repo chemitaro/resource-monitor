@@ -301,14 +301,11 @@ def run():
                     "insert or replace into activity values(?,?,?)",
                     (
                         t,
-                        b.get("busy"),
+                        None,  # Slot history comes from queue events.
                         len(b["agents"]) if b.get("agents") != None else None,
                     ),
                 )
                 db.commit()
-                state["slots"] = db.execute(
-                    "select t,slots from activity where t>? order by t", (t - 86400,)
-                ).fetchall()
                 state["trial"] = trial(db, t)
                 tmp = ROOT / "summary.tmp"
                 raw = summary.encode(state, row, t, db)

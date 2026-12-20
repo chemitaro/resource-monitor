@@ -1,29 +1,29 @@
 """Read-only observations of open turns, slots and relay envelopes."""
 
 import json, sqlite3, subprocess, shutil, time
-import psutil
+import events, attribution
 from usage import HOME, ORCA, project
 
 
-def requests_by_state(rows):
-    states = {}
-    for row in rows:
-        key = row.get("original")
-        lines = row.get("lines", [])
-        if not key or not lines:
-            continue
-        if row.get("local"):
-            if lines[0].startswith("Orca｜依頼｜"):
-                states[key] = "受付"
-        elif len(lines) > 1 and key in states:
-            for kind, status in [
-                ("最終", "完了"),
-                ("質問", "質問"),
-                ("進み具合", "進行中"),
-            ]:
-                if lines[1].startswith("Dot｜" + kind + "｜"):
-                    states[key] = status
-    return states
+def relay_projects():
+    registry = attribution.members()
+    db = sqlite3.connect(
+        (ORCA / "agent-session-domain.db").as_uri() + "?mode=ro", uri=True, timeout=2
+    )
+    try:
+        rows = db.execute("""select session_id,json_extract(record_json,'$.location.workspaceId'),
+            json_extract(record_json,'$.launchDirectory') from agent_session_records""")
+        projects = {}
+        for sid, location, directory in rows:
+            path = (location or "").split("::")[-1]
+            if not path.startswith("/"):
+                path = directory or ""
+            ctx = {}
+            attribution.classify({"cwd": path}, ctx, registry)
+            projects[sid] = ctx.get("project") or (project(path) if path else "unknown")
+        return projects
+    finally:
+        db.close()
 
 
 def agents(now):
@@ -82,33 +82,26 @@ def collect():
         result["capacity"] = json.loads((root / "queue-limits.json").read_text())[
             "slots"
         ]
-        active = []
-        if (root / "requests").is_dir():
-            for f in (root / "requests").glob("*/meta.json"):
-                d = json.loads(f.read_text())
-                a = d.get("active")
-                if a and psutil.pid_exists(a["pid"]):
-                    active.append(
-                        dict(
-                            id=f.parent.name[:8],
-                            kind=d.get("kind"),
-                            started=a.get("started_at"),
-                        )
-                    )
-            result.update(busy=len(active), runs=active)
     except (ValueError, KeyError, OSError, TypeError):
         pass
     try:
+        g = result["gemini"] = events.gemini(root, now, result["capacity"])
+        if g:
+            result["busy"] = g["busy"]
+    except (ValueError, KeyError, OSError, TypeError, AttributeError):
+        result["gemini"] = None
+    try:
+        projects = relay_projects()
+    except (OSError, sqlite3.Error, ValueError):
+        projects = {}
+    try:
         with (HOME / ".orca-relay/daily4/mini.jsonl").open() as stream:
-            states = requests_by_state(
-                json.loads(line) for line in stream if line.endswith("\n")
+            relay = result["relay"] = events.relay_stats(
+                (json.loads(line) for line in stream if line.endswith("\n")), projects
             )
-        result.update(
-            running=sum(s != "完了" for s in states.values()),
-            dot=[[k[:8], s] for k, s in list(states.items())[-30:][::-1]],
-        )
-    except (ValueError, OSError):
-        pass
+            result.update(running=relay["open"], completed=relay["completed"])
+    except (ValueError, OSError, TypeError, AttributeError):
+        result["relay"] = None
     try:
         result["docker"] = len(
             subprocess.check_output(

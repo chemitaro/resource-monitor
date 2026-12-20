@@ -41,7 +41,7 @@ def leverage(api, monthly):
     return api / (monthly * 12 / 52) if api and monthly else None
 
 
-def window(points, now):
+def window(points, now, vendor=None):
     valid = []
     for t, v, r in sorted(points):
         if not r or t > now or not 0 <= v <= 100:
@@ -57,7 +57,21 @@ def window(points, now):
         [t, 100 - v] for t, v, r in valid if abs(r - reset) <= 120 and t >= reset - WEEK
     ]
     speed = left = allowed = None
-    if curve:
+    if curve and vendor == "claude":
+        left = curve[-1][1]
+        allowed = round(left * 86400 / (reset - now), 3)
+        # Orca records percentage changes. Use up to one day of change history, at
+        # least six hours from the first available observation.
+        baseline = max(now - 86400, curve[0][0])
+        level = next(v for t, v in reversed(curve) if t <= baseline)
+        values = [level] + [v for t, v in curve if t > baseline]
+        if (
+            now - baseline >= 21600
+            and level > 0
+            and all(a >= b for a, b in zip(values, values[1:]))
+        ):
+            speed = round((level - left) * WEEK / (100 * (now - baseline)), 2)
+    elif curve:
         t, left = curve[-1]
         prev = next((p for p in reversed(curve[:-1]) if t - p[0] >= 900), None)
         if now - t > 7200:
@@ -77,6 +91,7 @@ def window(points, now):
             ):
                 speed = round((prev[1] - left) * WEEK / (100 * (t - prev[0])), 2)
     return dict(
+        **({"carry": True} if vendor == "claude" else {}),
         reset=reset,
         remaining=left,
         speed=speed,
@@ -366,7 +381,9 @@ def collect():
         account = fee.get("account", "default")
         name = "gemini-weekly" if vendor == "antigravity" else "weekly"
         w = windows[contract] = window(
-            data.get(f"local|{vendor}|{account}|{name}", {}).get("points", []), now
+            data.get(f"local|{vendor}|{account}|{name}", {}).get("points", []),
+            now,
+            vendor,
         )
         start = w["reset"] - WEEK if w["reset"] else now - WEEK
 

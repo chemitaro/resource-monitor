@@ -1,0 +1,88 @@
+import unittest
+from usage import window
+from events import queue_stats, relay_stats, run_stats
+
+
+class Events(unittest.TestCase):
+    def test_claude_holds_and_uses_day(self):
+        points = [[0, 60, 604800], [10000, 61, 604800], [24000, 63, 604800]]
+        w = window(points, 36000, "claude")
+        self.assertEqual((w["remaining"], w["speed"], w["asof"]), (37, 0.5, 24000))
+        self.assertIsNone(window(points, 36000)["remaining"])
+        self.assertIsNone(window(points, 604800, "claude")["remaining"])
+        self.assertIsNone(
+            window(points + [[25000, 59, 604800]], 36000, "claude")["speed"]
+        )
+
+    def test_short_overlap(self):
+        rows = [
+            (1, "browser_wait", "a"),
+            (2, "acquired", "a"),
+            (5, "acquired", "b"),
+            (9, "released", "b"),
+            (9, "acquired", "c"),
+            (12, "released", "c"),
+            (27, "browser_done", "a"),
+            (28, "released", "a"),
+        ]
+        g = queue_stats(rows, 30, 2)
+        self.assertEqual(
+            (g["peak"], g["limit_seconds"], g["wait"], g["work"], g["release"]),
+            (2, 7, 1, 25, 1),
+        )
+        self.assertIn([2, 28], g["intervals"])
+        self.assertEqual(
+            queue_stats([(0, "acquired", "a"), (10, "released", "a")], 86405, 1)[
+                "limit_seconds"
+            ],
+            5,
+        )
+
+    def test_requests(self):
+        a = dict(
+            local=True,
+            lines=["Orca｜依頼｜"],
+            original="r",
+            reply_to="orca_session_id:one",
+        )
+        b = dict(local=False, lines=["```", "Dot｜最終｜"], original="r")
+        c = dict(b, lines=["```", "Dot｜質問｜"])
+        r = relay_stats([a, a, c, b, b, c], {"one": "repo"})
+        self.assertEqual((r["requests"], r["completed"], r["open"]), (1, 1, 0))
+        self.assertEqual(r["products"][0]["project"], "repo")
+        self.assertFalse(r["week"])
+
+    def test_no_double_send(self):
+        import tempfile, json
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            f = root / "requests" / "x"
+            (f / "runs" / "a").mkdir(parents=True)
+            t = "1970-01-01T00:00:20Z"
+            r = dict(
+                mode="run",
+                run="a",
+                started_at=t,
+                error_code="HUMAN_VERIFICATION_REQUIRED",
+            )
+            (f / "meta.json").write_text(
+                json.dumps(
+                    dict(
+                        submission=dict(armed_at=t),
+                        runs=[r, dict(r, mode="recover"), dict(r, mode="dry_run")],
+                    )
+                )
+            )
+            (f / "runs" / "a" / "result.json").write_text('{"sent":"unknown"}')
+            v = run_stats(root, 40)
+            self.assertEqual(
+                (v["requests"], v["human"], v["attempts"], v["unknown"]), (1, 1, 1, 1)
+            )
+
+    def test_limit_change_and_open(self):
+        g = queue_stats(
+            [(2, "acquired", "a"), (3, "acquired", "b")], 10, 2, [(0, 3), (7, 2)]
+        )
+        self.assertEqual((g["busy"], g["limit_seconds"]), (2, 3))
