@@ -1,0 +1,2 @@
+# Preserve the installed SpecDock asset byte for byte.
+spec-dock/design-system/ds.js whitespace=-blank-at-eol
