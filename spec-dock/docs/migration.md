@@ -481,6 +481,17 @@ Dashboard の単独タブで、右上の歯車から「全体の設定」を開�
 3. 差分を PR にまとめ、検査後に本体を切り替え、常駐の Dashboard を再起動します。各作業ツリーで `spec-dock --version` が 0.9.22、`installation show` の relation が `match`、再予行で変更なしと確かめて再開します。
 4. 0.9.21 に戻すときは展開と回答の受付を止め、回答履歴と作業中の編集を保全します。退避先の `static/` と照合し、更新の PR 全体を取り消して3件を復元します。検証済みの 0.9.21 の wheel に戻し、常駐の Dashboard を再起動して版を再確認します。旧 CLI の `installation update` で逆向きに更新せず、非表示の印は旧版でも CLI で確認してください。
 
+## 0.9.23 への更新
+
+iPhone などの WebKit のブラウザー（Safari、iPhone の Chrome）から、人のタスクの回答を保存できるようになります（#864）。これまでは Dashboard が全応答に `Referrer-Policy: no-referrer` を付けていたため、WebKit が回答の送信に `Origin: null` を付け、受付が 403 で断っていました。画面には「下書きをコピーして、単独の詳細を開き直してください。」が出たままになり、回答は保存されていませんでした。0.9.23 は `same-origin` を返します。別のサイトへ参照元を送らないことは変わらず、別のオリジンからの送信は引き続き 403 で断ります。人のタスクの本文を画面の幅いっぱいに表示し、回答欄を本文の下に置く変更（#863）も含みます。
+
+「版を切り替える前に」に従い、凍結中または状態を確認できない先を除きます。0.9.22 から変わる静的資産は `spec-dock/docs/migration.md`、`spec-dock/system/spec-dock-version` の2件です。
+
+1. 独立した環境に検証済みの 0.9.23 の wheel を導入します。その CLI で `spec-dock installation show --project "$ROOT" --json` を確認し、許可された対象だけで `spec-dock installation update --target "$ROOT" --dry-run --json` の変更予定を照合します。
+2. `spec-dock installation update --target "$ROOT" --backup-dir "$BACKUP" --yes` で更新します。退避先は既存の親の下の未使用の絶対パスです。途中のリンクを解決した実体がすべての作業ツリー、Git 管理領域、導入したパッケージとその環境の外にあることを確認します（#807）。
+3. 差分を PR にまとめ、検査後に本体を切り替え、常駐の Dashboard を再起動します。各作業ツリーで `spec-dock --version` が 0.9.23、`installation show` の relation が `match`、再予行で変更なしと確かめて再開します。iPhone で開いていた詳細は、再起動の後に読み込み直してから送ってください。古いタブに残った下書きは、先に写してください。
+4. 0.9.22 に戻すときは展開と回答の受付を止め、回答履歴と作業中の編集を保全します。退避先の `static/` と照合し、更新の PR 全体を取り消して2件を復元します。検証済みの 0.9.22 の wheel に戻し、常駐の Dashboard を再起動して版を再確認します。旧 CLI の `installation update` で逆向きに更新しないでください。0.9.22 では WebKit からの回答が再び 403 になるので、回答は Chromium 系のブラウザーから送ってください。
+
 ## 新規導入
 
 ```sh
