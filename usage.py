@@ -59,6 +59,7 @@ def window(points, now, vendor=None):
     speed = left = allowed = None
     reason = "waiting"
     provisional = False
+    rates = []
     if curve:
         left = curve[-1][1]
         allowed = round(left * 86400 / (reset - now), 3)
@@ -68,14 +69,36 @@ def window(points, now, vendor=None):
         for (t0, before), (t, after) in zip(curve, curve[1:]):
             if after == 100 and before < after:
                 start = t
+        # Weight each interval rate by its duration. The integral telescopes
+        # to the observed endpoint difference, including unchanged intervals.
+        for hours in (1, 3, 6, 12, 24):
+            base = max(start, now - hours * 3600)
+            elapsed = now - base
+            first = next(v for t, v in reversed(curve) if t <= base)
+            levels = [first] + [v for t, v in curve if t > base]
+            if (
+                elapsed >= 3600
+                and first > 0
+                and all(a >= b for a, b in zip(levels, levels[1:]))
+            ):
+                rates.append(
+                    dict(
+                        hours=hours,
+                        speed=round((first - left) * WEEK / (100 * elapsed), 3),
+                        provisional=elapsed < hours * 3600,
+                        seconds=elapsed,
+                    )
+                )
         baseline = max(now - 86400, start)
         span = now - baseline
         level = next(v for t, v in reversed(curve) if t <= baseline)
         values = [level] + [v for t, v in curve if t > baseline]
         if span < 3600 and (level == 100 or now - (reset - WEEK) < 3600):
             reason = "reset"
-        elif span >= 3600 and level > 0 and all(
-            a >= b for a, b in zip(values, values[1:])
+        elif (
+            span >= 3600
+            and level > 0
+            and all(a >= b for a, b in zip(values, values[1:]))
         ):
             speed = round((level - left) * WEEK / (100 * span), 2)
             provisional = span < 21600
@@ -91,6 +114,7 @@ def window(points, now, vendor=None):
         asof=curve[-1][0] if curve else None,
         source="orca-usage-readings",
         points=curve,
+        rates=rates,
     )
 
 

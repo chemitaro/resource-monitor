@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from datetime import datetime
-import json, re
+import hashlib, json, re
 
 DAY = 86400
 
@@ -143,7 +143,42 @@ def gemini(root, now, capacity):
     return stats | runs | dict(partial=partial or stats["partial"] or runs["partial"])
 
 
-def relay_stats(rows, projects):
+def traffic(db, messages, now):
+    # Seed existing envelopes without assigning them fabricated send times.
+    with db:
+        db.execute(
+            "create table if not exists dot_seen(id blob primary key,t integer,d integer)"
+        )
+        db.execute("create table if not exists dot_ticks(t integer primary key)")
+        last = db.execute("select max(t) from dot_ticks").fetchone()[0]
+        seen = last is not None and 0 <= now - last <= 120
+        known = {r[0] for r in db.execute("select id from dot_seen")}
+        db.executemany(
+            "insert or ignore into dot_seen values(?,?,?)",
+            (
+                (k, now if seen else None, d)
+                for k, d in messages.items()
+                if k not in known
+            ),
+        )
+        db.execute("insert or ignore into dot_ticks values(?)", (now,))
+        db.execute("delete from dot_ticks where t<?", (now - 7 * DAY,))
+    coverage = []
+    for (t,) in db.execute("select t from dot_ticks order by t"):
+        if not coverage or t - coverage[-1][1] > 120:
+            coverage.append([t, t])
+        else:
+            coverage[-1][1] = t
+    counts = db.execute(
+        "select t,sum(d=1),sum(d=-1) from dot_seen where t>? group by t order by t",
+        (now - 7 * DAY,),
+    )
+    return dict(at=now, coverage=coverage, events=[list(r) for r in counts])
+
+
+def relay_stats(rows, projects, db=None, now=None):
+    messages = {}
+    cancelled = set()
     requests = {}
     done = set()
     partial = False
@@ -152,6 +187,20 @@ def relay_stats(rows, projects):
         key = row.get("original")
         if not lines:
             continue
+        if row.get("local") and lines[0].startswith("Orca｜取消｜"):
+            cancelled.add(key)
+            continue
+        outgoing = row.get("local") and lines[0].startswith(
+            ("Orca｜依頼｜", "Orca｜補足｜", "Orca｜回答｜")
+        )
+        incoming = row.get("local") is False and any(
+            line.startswith(("Dot｜進み具合｜", "Dot｜質問｜", "Dot｜最終｜"))
+            for line in lines[:2]
+        )
+        if row.get("id") and (incoming or outgoing):
+            messages[hashlib.sha256(row["id"].encode()).digest()] = (
+                1 if outgoing else -1
+            )
         if not key:
             partial = True
             continue
@@ -164,6 +213,9 @@ def relay_stats(rows, projects):
             and any(line.startswith("Dot｜最終｜") for line in lines[:2])
         ):
             done.add(key)
+    for key in cancelled:
+        requests.pop(key, None)
+        done.discard(key)
     products = Counter(requests.values())
     completed = Counter(requests[key] for key in done)
     return dict(
@@ -171,6 +223,7 @@ def relay_stats(rows, projects):
         completed=len(done),
         open=len(requests) - len(done),
         week=False,
+        traffic=traffic(db, messages, now) if db is not None else None,
         products=[
             dict(project=p, requests=n, completed=completed[p])
             for p, n in products.most_common()

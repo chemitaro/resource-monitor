@@ -39,7 +39,7 @@ def encode(state, row, t, db):
         generated_at=t,
         asof={k: state.get(k + "_at") for k in "bcd"},
         provider_windows={
-            k: {x: y for x, y in v.items() if x != "points"}
+            k: {x: y for x, y in v.items() if x not in ("points", "rates")}
             for k, v in c.get("windows", {}).items()
         },
         host={
