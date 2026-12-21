@@ -33,6 +33,16 @@ class Events(unittest.TestCase):
         self.assertFalse(window(points, 51600, "claude")["provisional"])
         self.assertEqual(window([], 36000)["speed_reason"], "waiting")
 
+    def test_open_intervals_have_no_release_but_accrue_time_to_now(self):
+        rows = [(1, "acquired", "a"), (86403, "acquired", "b"),
+                (86404, "acquired", "c"), (86405, "browser_done", "b")]
+        g = queue_stats(rows, 86410, 3)
+        self.assertEqual(g["intervals"], [[10, None], [86403, None], [86404, None]])
+        self.assertEqual((g["busy"], g["peak"], g["limit_seconds"]), (3, 3, 6))
+        g = queue_stats(rows + [(86410, "released", "c")], 86410, 3)
+        self.assertEqual(g["busy"], 2)
+        self.assertIn([86404, 86410], g["intervals"])
+
     def test_short_overlap(self):
         rows = [
             (1, "browser_wait", "a"),

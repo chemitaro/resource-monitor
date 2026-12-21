@@ -42,15 +42,13 @@ def queue_stats(rows, now, capacity, limits=()):
     busy = 0
     for stage in stages.values():
         if "acquired" in stage and "released" not in stage:
-            if stage["acquired"] < boundary:
-                partial = True
-                continue
             busy += 1
-            intervals.append([stage["acquired"], now])
+            # Keep the interval open for the chart between collector ticks.
+            intervals.append([max(boundary, stage["acquired"]), None])
     changes = Counter()
     for a, b in intervals:
         changes[a] += 1
-        changes[b] -= 1
+        changes[now if b is None else b] -= 1
     changes_at = {max(boundary, t): v for t, v in sorted(limits) if t <= now}
     for t in changes_at:
         changes[t] += 0

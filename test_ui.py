@@ -169,6 +169,16 @@ class SyntheticData(unittest.TestCase):
         self.assertIn("relay の記録：欠測", r["dot"])
         self.assertIn("1 / 6 枠", r["gemini"])
 
+    def test_three_unreleased_slots_stay_at_three_at_right_edge(self):
+        t = int(time.time())
+        starts = [t - 900, t - 600, t - 300]
+        for end in (None, t):
+            g = {"peak": 3, "intervals": [[start, end] for start in starts]}
+            r = render(self.base(gemini=g, busy=3 if end is None else 0))
+            ys = [float(p.split(",")[1]) for p in r["gemPoly"][0].split()]
+            self.assertEqual(len(set(ys)), 4)
+            self.assertEqual(ys[-1], min(ys) if end is None else max(ys))
+
     def test_back_to_back_requests_do_not_draw_a_false_peak(self):
         t = time.time()
         g = {"peak": 1, "intervals": [[t - 7200, t - 3600], [t - 3600, t - 1800]]}
