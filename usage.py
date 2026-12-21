@@ -57,41 +57,33 @@ def window(points, now, vendor=None):
         [t, 100 - v] for t, v, r in valid if abs(r - reset) <= 120 and t >= reset - WEEK
     ]
     speed = left = allowed = None
-    if curve and vendor == "claude":
+    reason = "waiting"
+    provisional = False
+    if curve:
         left = curve[-1][1]
         allowed = round(left * 86400 / (reset - now), 3)
-        # Orca records percentage changes. Use up to one day of change history, at
-        # least six hours from the first available observation.
-        baseline = max(now - 86400, curve[0][0])
+        # Orca can report a return to full quota before reset metadata changes.
+        # Never include consumption before that observation in the slope.
+        start = curve[0][0]
+        for (t0, before), (t, after) in zip(curve, curve[1:]):
+            if after == 100 and before < after:
+                start = t
+        baseline = max(now - 86400, start)
+        span = now - baseline
         level = next(v for t, v in reversed(curve) if t <= baseline)
         values = [level] + [v for t, v in curve if t > baseline]
-        if (
-            now - baseline >= 21600
-            and level > 0
-            and all(a >= b for a, b in zip(values, values[1:]))
+        if span < 3600 and (level == 100 or now - (reset - WEEK) < 3600):
+            reason = "reset"
+        elif span >= 3600 and level > 0 and all(
+            a >= b for a, b in zip(values, values[1:])
         ):
-            speed = round((level - left) * WEEK / (100 * (now - baseline)), 2)
-    elif curve:
-        t, left = curve[-1]
-        prev = next((p for p in reversed(curve[:-1]) if t - p[0] >= 900), None)
-        if now - t > 7200:
-            left = None
-        if left != None:
-            allowed = round(left * 86400 / (reset - now), 3)
-            if (
-                prev
-                and t - prev[0] <= 7200
-                and prev[1] >= left
-                and prev[1] > 0
-                and all(
-                    b[1] <= a[1] and b[0] - a[0] <= 7200
-                    for a, b in zip(curve, curve[1:])
-                    if a[0] >= prev[0]
-                )
-            ):
-                speed = round((prev[1] - left) * WEEK / (100 * (t - prev[0])), 2)
+            speed = round((level - left) * WEEK / (100 * span), 2)
+            provisional = span < 21600
+            reason = None
     return dict(
-        **({"carry": True} if vendor == "claude" else {}),
+        carry=True,
+        provisional=provisional,
+        speed_reason=reason,
         reset=reset,
         remaining=left,
         speed=speed,

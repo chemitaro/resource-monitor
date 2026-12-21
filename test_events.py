@@ -8,11 +8,30 @@ class Events(unittest.TestCase):
         points = [[0, 60, 604800], [10000, 61, 604800], [24000, 63, 604800]]
         w = window(points, 36000, "claude")
         self.assertEqual((w["remaining"], w["speed"], w["asof"]), (37, 0.5, 24000))
-        self.assertIsNone(window(points, 36000)["remaining"])
+        self.assertEqual(window(points, 36000)["remaining"], 37)
         self.assertIsNone(window(points, 604800, "claude")["remaining"])
         self.assertIsNone(
             window(points + [[25000, 59, 604800]], 36000, "claude")["speed"]
         )
+
+    def test_sparse_readings_use_a_day_for_every_vendor(self):
+        points = [[0, 10, 604800], [80000, 19, 604800], [87860, 20, 604800]]
+        for vendor in ("codex", "claude", "antigravity"):
+            w = window(points, 100000, vendor)
+            self.assertEqual((w["remaining"], w["speed"]), (80, 0.7))
+            self.assertTrue(w["carry"])
+            self.assertFalse(w["provisional"])
+
+    def test_reset_without_new_reset_timestamp(self):
+        points = [[0, 65, 604800], [30000, 0, 604800], [32100, 1, 604800]]
+        w = window(points, 33599, "claude")
+        self.assertIsNone(w["speed"])
+        self.assertEqual(w["speed_reason"], "reset")
+        w = window(points, 33600, "claude")
+        self.assertEqual(w["speed"], 1.68)
+        self.assertTrue(w["provisional"])
+        self.assertFalse(window(points, 51600, "claude")["provisional"])
+        self.assertEqual(window([], 36000)["speed_reason"], "waiting")
 
     def test_short_overlap(self):
         rows = [

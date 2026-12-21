@@ -723,7 +723,7 @@ function burnDetail(list) {
         el("dt", null, "プラン"), el("dd", null, planText(w) || "未取得", w.mismatch === true ? [" ", el("span", { class: "badge", "data-tone": "warn" }, "設定と相違"), " 設定ファイルのプランと観測したプランが一致しません"] : null),
         el("dt", null, "残量"), el("dd", null, isNum(w.remaining) ? `${n(w.remaining, 1)}%${saturated(w) ? "（上限に到達・飽和）" : ""}` : "欠測"),
         el("dt", null, "リセットまで"), el("dd", null, isNum(w.reset) ? `${(Math.max(0, w.reset - now()) / DAY).toFixed(1)}日` : "不明"),
-        el("dt", null, "速度"), el("dd", null, isNum(w.speed) ? `${n(w.speed, 2)}x（理想 1.0x）` : "針なし（同じ窓で15分以上の観測差がない）", w.carry === true ? "。最大24時間の観測差から出します" : ""),
+        el("dt", null, "速度"), el("dd", null, speedNote(w), w.carry === true ? "。最大24時間の観測差から出します" : ""),
         w.carry === true ? [el("dt", null, "観測の間"), el("dd", null, "同じ週次窓の観測の間は直前の残量を据え置きます（2時間の空白でも線をつなぎます）")] : null,
         el("dt", null, "許容速度"), el("dd", null, isNum(w.allowed_pct_day) ? `${n(w.allowed_pct_day, 1)}%/日` : "—"),
         el("dt", null, "リセット"), el("dd", null, when(w.reset)),
@@ -733,7 +733,12 @@ function burnDetail(list) {
         el("dt", null, "出所"), el("dd", null, w.source || "—")),
       usageTable(rs, (r) => `${r.project} / ${roleName(r.role)}`, "リポジトリ / ロール", 12),
       hourlyBars(rs));
-  }), el("p", { class: "small muted", style: "margin:0" }, "線は同じ週次窓の観測を結び、2時間を超える観測の空白と、残量が増える逆行ではつなぎません。据え置きの契約（Anthropic）は空白でもつなぎ、逆行でだけ切ります。"));
+  }), el("p", { class: "small muted", style: "margin:0" }, "同じ週次窓では次の記録まで残量を据え置き、残量が増えたところで線を切ります。"));
+}
+function speedNote(w) {
+  if (saturated(w)) return "上限に到達";
+  if (!isNum(w.speed)) return w.speed_reason === "reset" ? "リセット直後" : "記録待ち";
+  return n(w.speed, 2) + "x" + (w.provisional ? "（暫定）" : "");
 }
 function renderSpeed() {
   const card = $("card-speed"), list = windowList();
@@ -762,13 +767,16 @@ function renderSpeed() {
     el("span", { class: "sw", "data-dash": dash ? "1" : null, vars: { "--c": v.c } }),
     vendorName(v, w, contract),
     el("span", { class: "vals" },
-      saturated(w) ? "上限に到達（飽和）・針なし" : isNum(w.speed) ? `${n(w.speed, 2)}x${w.speed > MAX ? "（目盛り外）" : ""}` : "針なし（観測不足）",
+      saturated(w) ? "上限に到達（飽和）・針なし" : isNum(w.speed) ? `${n(w.speed, 2)}x${w.speed > MAX ? "（目盛り外）" : ""}` : "—",
       isNum(w.allowed_pct_day) ? ` ・ 許容 ${n(w.allowed_pct_day, 1)}%/日` : ""))));
   fill(card, head, svg, legend, more("直近1時間・24時間の消費先", () => speedDetail(list)));
 }
 function speedDetail(list) {
   const rows = rowsOf(), t = now();
-  openSheet("直近の消費先", el("p", { class: "small muted", style: "margin:0" }, "利用量は1時間単位の集計です。直近1時間は、いまの時間帯の開始からの値です。"),
+  openSheet("直近の消費先",
+    list.map(({ v, w, contract }) => el("div", null, vendorName(v, w, contract), "　", speedNote(w))),
+    el("p", { class: "small muted" }, "直近最大24時間の残量差から計算します。観測開始から1時間で針を表示し、6時間までは暫定値です。"),
+    el("p", { class: "small muted", style: "margin:0" }, "利用量は1時間単位の集計です。直近1時間は、いまの時間帯の開始からの値です。"),
     [["直近1時間", 3600], ["直近24時間", DAY]].map(([label, span]) => {
       const since = Math.floor((t - span) / 3600) * 3600;
       const rs = rows.filter((r) => r.t >= since);
