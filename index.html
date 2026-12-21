@@ -806,15 +806,16 @@ function renderGemini() {
     g ? more("段階・7日の内訳", geminiDetail) : null);
 }
 // Occupancy over the last 24 h, rebuilt from request intervals: +1 at each start, -1 at each end (open ones run to now).
-function slotParts() {
-  const g = data.b && data.b.gemini, t = now(), t0 = t - DAY;
+function slotParts(t) {
+  const g = data.b && data.b.gemini, t0 = t - DAY;
   const iv = g && Array.isArray(g.intervals) ? g.intervals : [];
   const ev = [];
   for (const r of iv) {
     if (!Array.isArray(r) || !isNum(r[0])) continue;
-    const a = Math.max(t0, r[0]), z = Math.min(t, isNum(r[1]) ? r[1] : t);
-    if (z < t0 || a > t || z < a) continue;
-    ev.push([a, 1], [z, -1]);
+    const a = Math.max(t0, r[0]), end = r[1];
+    if (a > t || (end !== null && (!isNum(end) || end < a))) continue;
+    ev.push([a, 1]);
+    if (end !== null && end <= t) ev.push([end, -1]);
   }
   // Ends and starts at the same instant are summed first, so a hand-over never draws a momentary false peak.
   const net = new Map();
@@ -825,7 +826,7 @@ function slotParts() {
   return [pts];
 }
 function slotsChart(cap, h = 90, w = widthOf($("card-gemini"))) {
-  const t = now(), parts = slotParts();
+  const t = now(), parts = slotParts(t);
   const g = data.b && data.b.gemini;
   const top = Math.max(isNum(cap) ? cap : 0, 1, g && isNum(g.peak) ? g.peak : 0, ...parts.flat().map((p) => p[1]));
   const flat = parts.flat();
