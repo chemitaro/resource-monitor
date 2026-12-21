@@ -27,7 +27,7 @@ def encode(state, row, t, db):
         "select sum(overlap),sum(observed) from coverage where t>?", (t - 604800,)
     ).fetchone()
     missing = {}
-    for k, interval in dict(a=10, b=60, c=300, d=600).items():
+    for k, interval in dict(a=10, b=60, c=300, d=900).items():
         count = db.execute(
             "select count(distinct t/?) from successes where stream=? and t>=?",
             (interval, k, t - 604800),

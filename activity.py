@@ -1,6 +1,7 @@
 """Read-only observations of open turns, slots and relay envelopes."""
 
 from contextlib import closing
+import jobcpu
 from monitor import DB
 from datetime import datetime
 from http.client import HTTPConnection, HTTPException
@@ -9,14 +10,17 @@ import events, attribution
 from usage import HOME, ORCA, project
 
 
-def relay_projects():
+def relay_projects(handles):
     registry = attribution.members()
     db = sqlite3.connect(
         (ORCA / "agent-session-domain.db").as_uri() + "?mode=ro", uri=True, timeout=2
     )
     try:
-        rows = db.execute("""select session_id,json_extract(record_json,'$.location.workspaceId'),
-            json_extract(record_json,'$.launchDirectory') from agent_session_records""")
+        rows = db.execute(
+            """select session_id,json_extract(record_json,'$.location.workspaceId'),
+            json_extract(record_json,'$.launchDirectory') from agent_session_records where session_id in (select value from json_each(?))""",
+            (json.dumps(list(handles)),),
+        )
         projects = {}
         for sid, location, directory in rows:
             path = (location or "").split("::")[-1]
@@ -276,7 +280,7 @@ def collect():
         pass
     root = HOME / ".gemini-web-cli"
     try:
-        result["capacity"] = json.loads((root / "queue-limits.json").read_text())[
+        result["capacity"] = events.cached(root / "queue-limits.json", json.loads)[
             "slots"
         ]
     except (ValueError, KeyError, OSError, TypeError):
@@ -288,26 +292,28 @@ def collect():
     except (ValueError, KeyError, OSError, TypeError, AttributeError):
         result["gemini"] = None
     try:
-        projects = relay_projects()
-    except (OSError, sqlite3.Error, ValueError):
-        projects = {}
-    try:
-        with (
-            (HOME / ".orca-relay/daily4/mini.jsonl").open() as stream,
-            closing(sqlite3.connect(DB)) as db,
-        ):
+        path = HOME / ".orca-relay/daily4/mini.jsonl"
+        rows = events.cached(path, lambda raw: list(events.envelopes(raw)))
+        try:
+            projects = relay_projects(
+                {
+                    (r.get("reply_to") or "").removeprefix("orca_session_id:")
+                    for r in rows
+                    if r["local"]
+                }
+            )
+        except (OSError, sqlite3.Error, ValueError):
+            projects = {}
+        with closing(sqlite3.connect(DB)) as db:
             relay = result["relay"] = events.relay_stats(
-                (json.loads(line) for line in stream if line.endswith("\n")),
-                projects,
-                db,
-                int(time.time()),
+                rows, projects, db, int(time.time())
             )
             result.update(running=relay["open"], completed=relay["completed"])
     except (ValueError, OSError, TypeError, AttributeError, sqlite3.Error):
         result["relay"] = None
     try:
         result["docker"] = len(
-            subprocess.check_output(
+            jobcpu.check_output(
                 ["docker", "ps", "-q"], stderr=subprocess.DEVNULL, timeout=6
             ).splitlines()
         )

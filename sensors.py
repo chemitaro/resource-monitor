@@ -1,6 +1,7 @@
 """Optional Darwin measurements. Never elevate or change hardware settings."""
 
 import ctypes as c
+import jobcpu
 import re
 import subprocess
 import sys
@@ -43,7 +44,7 @@ def slow():
         if math.isfinite(power.value) and power.value >= 0:
             values["watts"] = round(power.value, 1)
     if values["gpu"] is None:
-        raw = subprocess.check_output(
+        raw = jobcpu.check_output(
             ["/usr/sbin/ioreg", "-r", "-c", "AGXAccelerator", "-d", "1"], timeout=3
         )
         match = re.search(rb'"Device Utilization %"=(\d+)', raw)

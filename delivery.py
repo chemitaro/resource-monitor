@@ -1,6 +1,7 @@
 """Reduce todo and merged PR metadata without retaining task or PR bodies."""
 
 import json, os, re, subprocess, time
+import jobcpu
 from pathlib import Path
 from usage import stamp
 
@@ -25,7 +26,7 @@ def classify(items, now):
 
 def query(*args):
     return json.loads(
-        subprocess.check_output(
+        jobcpu.check_output(
             args,
             timeout=20,
             stderr=subprocess.DEVNULL,

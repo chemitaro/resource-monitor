@@ -16,17 +16,20 @@ ROLES = {
 
 
 def members():
+    from events import cached
+
     base = os.getenv("MONITOR_PROJECT")
     if not base:
         return {}
     try:
-        lines = (
-            (Path(base) / "content/knowledge/core-members.md").read_text().splitlines()
-        )
+        return cached(Path(base) / "content/knowledge/core-members.md", parse_members)
     except (OSError, UnicodeError):
         return {}
+
+
+def parse_members(raw):
     result = {}
-    for line in lines:
+    for line in raw.decode().splitlines():
         fields = [value.strip() for value in line.split("|")]
         if (
             len(fields) >= 6
