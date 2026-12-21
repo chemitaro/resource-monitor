@@ -111,7 +111,7 @@ setTimeout(() => {
     intervalsMs: intervals.map(([ms]) => ms),
     burnLines: polys(ids["card-burn"]).length, burnPoly: polys(ids["card-burn"]), gemPoly: polys(ids["card-gemini"]),
     burnDots: (function f(n) { return (n.tag === "circle" && n.attrs.class === "dot" ? [n.attrs.cx] : []).concat(n.kids.flatMap(f)); })(ids["card-burn"]),
-    geminiSheet: open("card-gemini"), burnSheet: open("card-burn"), dotSheet: open("card-dot"), humanSheet: open("card-human"),
+    geminiSheet: open("card-gemini"), burnSheet: open("card-burn"), speedSheet: open("card-speed"), dotSheet: open("card-dot"), humanSheet: open("card-human"),
     ...lines("card-pr", "pr"), ...lines("streams", "streams"),
     prMore: cls(ids["card-pr"], "more").map((k) => k.textContent),
     prSheet: open("card-pr"), prSheetLines: lines("sheet-body", "x").xLines,
@@ -224,6 +224,17 @@ class SyntheticData(unittest.TestCase):
         self.assertGreater(xy[-1][0], float(r["burnDots"][0]))
         self.assertAlmostEqual(xy[-2][0], float(r["burnDots"][0]), places=0)
         self.assertIn("最大24時間", r["burnSheet"])
+
+    def test_speed_notes_only_in_detail(self):
+        for value, reason, note in [(1.2, None, "暫定"), (None, "reset", "リセット直後"), (None, "waiting", "記録待ち")]:
+            d = self.base()
+            w = window([], True)
+            w.update(speed=value, provisional=value is not None, speed_reason=reason)
+            d["c"]["windows"] = {"anthropic": w}
+            r = render(d)
+            self.assertNotIn(note, r["speed"])
+            self.assertNotIn("観測不足", r["speed"])
+            self.assertIn(note, r["speedSheet"])
 
     def test_week_legend_is_one_line_per_contract_and_notes_are_in_the_detail(self):
         t = time.time()
