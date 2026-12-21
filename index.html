@@ -1046,7 +1046,7 @@ function renderHuman() {
   const card = $("card-human"), d = data.d, hm = d && d.human;
   const head = cardHead("本人待ち");
   const link = el("a", { class: "more", href: todosUrl(), target: "_blank", rel: "noopener" }, "SpecDock の全件一覧");
-  if (!hm) return fill(card, head, el("p", { class: "empty" }, data.d === undefined ? "収集を待っています（10分ごと）。" : "取得に失敗しました。"), link);
+  if (!hm) return fill(card, head, el("p", { class: "empty" }, data.d === undefined ? "収集を待っています（15分ごと）。" : "取得に失敗しました。"), link);
   // On the card: the total and the four deadline chips. The oldest age and notes are in the detail.
   fill(card, head,
     el("div", { class: "big" }, n(hm.total), el("small", null, "件")),
@@ -1217,6 +1217,8 @@ async function historyDetail(key, hours = hoursFor("host")) {
   });
   chart.setAttribute("aria-label", `${m.label}の推移。実線が区間平均、点線が区間ピーク。途切れは欠測。`);
   fill(body, chart,
+    key === "gpu" ? el("small",null,"IOKit の Device Utilization。mactop の GPU 稼働時間率とは異なります。") : null,
+    key === "watts" ? el("small",null,"機器全体の電力（SMC PSTR）。mactop の総電力に対応します。") : null,
     key === "cpu" ? coreChart(rows,t0,t1) : null,
     el("ul", { class: "legend", style: "grid-auto-flow:column;justify-content:start;gap:16px" },
       el("li", null, el("span", { class: "sw", vars: { "--c": "var(--s1)" } }), "区間平均"),
@@ -1447,7 +1449,7 @@ function issueBadges(list) {
 }
 function renderPR() {
   const card = $("card-pr"), d = data.d;
-  if (!d) return fill(card, el("p", { class: "empty" }, data.d === undefined ? "収集を待っています（10分ごと）。" : "取得に失敗しました。"));
+  if (!d) return fill(card, el("p", { class: "empty" }, data.d === undefined ? "収集を待っています（15分ごと）。" : "取得に失敗しました。"));
   const prs = Array.isArray(d.prs) ? d.prs : [];
   const failed = Array.isArray(d.failed) ? d.failed : [];
   const rows = rowsOf();
@@ -1484,7 +1486,7 @@ function streamDefs() {
     ["A", "ホスト計測", 1, last ? last.t : null, null],
     ["B", "稼働・外部の枠", 60, data.b_at, data.b === null ? "直近の取得に失敗" : null],
     ["C", "トークン利用量", 300, data.c_at, data.c === null ? "直近の取得に失敗" : data.c && data.c.errors && data.c.errors.length ? `欠落：${data.c.errors.join("、")}` : null],
-    ["D", "本人待ち・PR", 600, data.d_at, data.d === null ? "直近の取得に失敗" : null],
+    ["D", "本人待ち・PR", 900, data.d_at, data.d === null ? "直近の取得に失敗" : null],
   ].map(([id, label, every, at, err]) => {
     const age = isNum(at) ? now() - at : null;
     const tone = err ? "danger" : age == null ? "none" : age > Math.max(10, every * 2.5) ? "warn" : "ok";

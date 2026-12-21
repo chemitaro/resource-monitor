@@ -76,6 +76,43 @@ def queue_stats(rows, now, capacity, limits=()):
     )
 
 
+_files = {}
+
+
+def cached(path, parse):
+    stat = path.stat()
+    version = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    if path not in _files or _files[path][0] != version:
+        _files[path] = (version, parse(path.read_bytes()))
+    return _files[path][1]
+
+
+def metadata(raw):
+    meta = json.loads(raw)
+    return dict(
+        submission={"armed_at": (meta.get("submission") or {}).get("armed_at")},
+        runs=[
+            {k: r.get(k) for k in ("mode", "started_at", "error_code", "run")}
+            for r in meta["runs"]
+        ],
+    )
+
+
+def envelopes(raw):
+    for line in raw.splitlines(keepends=True):
+        if not line.endswith(b"\n"):
+            continue
+        row = json.loads(line)
+        safe = {k: row.get(k) for k in ("local", "id", "original", "reply_to")}
+        safe["lines"] = [
+            "｜".join(x.split("｜")[:2]) + "｜"
+            if x.startswith(("Orca｜", "Dot｜"))
+            else ""
+            for x in (row.get("lines") or [])[:2]
+        ]
+        yield safe
+
+
 def run_stats(root, now):
     counts = dict(requests=0, sent=0, not_sent=0, unknown=0, attempts=0, human=0)
     failures = Counter()
@@ -86,7 +123,7 @@ def run_stats(root, now):
         try:
             if f.stat().st_mtime < now - 7 * DAY:
                 continue
-            meta = json.loads(f.read_bytes())
+            meta = cached(f, metadata)
             runs = [
                 r
                 for r in meta["runs"]
@@ -107,7 +144,9 @@ def run_stats(root, now):
                 if re.fullmatch("[a-zA-Z0-9_-]+", run["run"]):
                     result = f.parent / "runs" / run["run"] / "result.json"
                     if result.is_file():
-                        verdict = json.loads(result.read_bytes()).get("sent")
+                        verdict = cached(
+                            result, lambda raw: json.loads(raw).get("sent")
+                        )
                 counts[verdict if verdict in ("sent", "not_sent") else "unknown"] += 1
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             partial = True
@@ -115,29 +154,32 @@ def run_stats(root, now):
 
 
 def gemini(root, now, capacity):
-    rows = []
-    partial = False
-    with (root / "review-queue.jsonl").open() as stream:
-        for line in stream:
+    def parse(raw, limit=False):
+        rows = []
+        partial = False
+        for line in raw.splitlines():
             try:
                 row = json.loads(line)
-                rows.append((stamp(row["time"]), row["event"], row["id"]))
-            except (ValueError, KeyError, TypeError):
+                if limit:
+                    slots = (row.get("to") or {}).get("slots")
+                    if isinstance(slots, int) and slots > 0:
+                        rows.append((stamp(row["at"]), slots))
+                else:
+                    rows.append((stamp(row["time"]), row["event"], row["id"]))
+            except (ValueError, KeyError, TypeError, AttributeError):
                 partial = True
+        return rows, partial
+
+    rows, partial = cached(root / "review-queue.jsonl", parse)
     if not rows:
         return None
-    limits = []
     history = root / "limits-history.jsonl"
+    limits = []
     if history.exists():
-        with history.open() as stream:
-            for line in stream:
-                try:
-                    record = json.loads(line)
-                    slots = (record.get("to") or {}).get("slots")
-                    if isinstance(slots, int) and slots > 0:
-                        limits.append((stamp(record["at"]), slots))
-                except (ValueError, TypeError, AttributeError, KeyError):
-                    partial = True
+        limits, bad = cached(history, lambda raw: parse(raw, True))
+        partial |= bad
+    if len(_files) > 4096:
+        _files.clear()
     stats = queue_stats(rows, now, capacity, limits)
     runs = run_stats(root, now)
     return stats | runs | dict(partial=partial or stats["partial"] or runs["partial"])

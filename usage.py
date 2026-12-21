@@ -141,7 +141,46 @@ def init(db):
     create index if not exists by_session on events(sid);
     create index if not exists by_time on events(t);
     create index if not exists by_contract_time on events(vendor,t);
+    create table if not exists hour_cache(vendor text,h integer,rows text,primary key(vendor,h));
+    create trigger if not exists hourly_insert after insert on events begin
+      delete from hour_cache where vendor=new.vendor and h=new.t/3600*3600;
+    end;
+    create trigger if not exists hourly_update after update on events begin
+      delete from hour_cache where vendor=old.vendor and h=old.t/3600*3600;
+      delete from hour_cache where vendor=new.vendor and h=new.t/3600*3600;
+    end;
+    create trigger if not exists hourly_delete after delete on events begin
+      delete from hour_cache where vendor=old.vendor and h=old.t/3600*3600;
+    end;
     """)
+
+
+def hourly(db, contract, cutoff):
+    """Persist complete hours only. Event mutations invalidate the affected hours."""
+    start = cutoff // 3600 * 3600
+    end = (cutoff + WEEK) // 3600 * 3600
+    db.execute("delete from hour_cache where vendor=? and h<=?", (contract, start))
+    cached = dict(
+        db.execute(
+            "select h,rows from hour_cache where vendor=? and h<?", (contract, end)
+        )
+    )
+    for h in range(start, end + 1, 3600):
+        if h in cached:
+            yield from json.loads(cached[h])
+            continue
+        rows = list(
+            db.execute(
+                """select sid,project,role,issue,?,sum(tokens),sum(cache),sum(a),count(*)-count(a)
+              from events where vendor=? and t>=? and t<? group by sid,project,role,issue""",
+                (h, contract, max(h, cutoff), h + 3600),
+            )
+        )
+        if start < h < end:
+            db.execute(
+                "insert into hour_cache values(?,?,?)", (contract, h, json.dumps(rows))
+            )
+        yield from rows
 
 
 def ingest(db, path, vendor, contract=None, members=None):
@@ -413,10 +452,7 @@ def collect():
         ).fetchone()
         L = w["L"] = leverage(a, monthly)
         w["partial"] = bool(missing or contract in errors)
-        for r in db.execute(
-            "select sid,project,role,issue,t/3600*3600,sum(tokens),sum(cache),sum(a),count(*)-count(a) from events where vendor=? and t>=? group by 1,2,3,4,5",
-            (contract, now - WEEK),
-        ):
+        for r in hourly(db, contract, now - WEEK):
             sid, repo, role, issue, t, tokens, cache, a, missing = r
             rows.append(
                 dict(

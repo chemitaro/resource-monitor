@@ -1,3 +1,4 @@
+import jobcpu
 import collections, json, math, os, sqlite3, threading, time, sys
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,6 +22,14 @@ def connect(path):
     create table if not exists coverage(t integer primary key,overlap integer,observed integer);
     create table if not exists views(t integer,ms real);
     """)
+    columns = {r[1] for r in db.execute("pragma table_info(views)")}
+    for name in ("address", "route"):
+        if name not in columns:
+            db.execute(f"alter table views add column {name} text")
+    db.execute("create index if not exists view_time on views(t)")
+    db.execute(
+        "create table if not exists job_cpu(t integer,job text,own real,child real)"
+    )
     return db
 
 
@@ -110,6 +119,7 @@ def record(db, t, row):
             db.execute("delete from samples where step=? and t<?", (step, t - ttl))
         for table in ("successes", "coverage"):
             db.execute(f"delete from {table} where t<?", (t - 604800,))
+        db.execute("delete from job_cpu where t<?", (t - 604800,))
         db.execute("delete from views where t<?", (t - 604800,))
         db.execute("delete from activity where t<?", (t - 604800,))
     db.commit()
@@ -152,28 +162,101 @@ def history(db, hours, now):
     return result
 
 
+class Window:
+    """Seed once from disk. Expire observations from a millisecond histogram."""
+
+    def __init__(self, db, now):
+        self.rows = collections.deque()
+        self.peaks = collections.deque()
+        self.bins = collections.Counter()
+        self.groups = collections.deque()
+        self.cpu = self.seconds = self.steady = self.span = self.count = 0
+        for t, used, elapsed, initial, rss in db.execute(
+            """
+            select t,json_extract(data,'$.used'),json_extract(data,'$.elapsed'),
+            json_extract(data,'$.initial'),json_extract(data,'$.rss')
+            from samples where step=10 and t>? and t<=? order by t""",
+            (now - 86400, now),
+        ):
+            self.sample(t, dict(used=used, elapsed=elapsed, initial=initial, rss=rss))
+        for t, ms in db.execute(
+            "select t,ms from views where t>? and t<=? order by t", (now - 86400, now)
+        ):
+            self.view(t, ms)
+
+    def change(self, row, sign):
+        t, cpu, seconds, steady = row[:4]
+        self.cpu += sign * cpu
+        self.seconds += sign * seconds
+        if steady:
+            self.steady += sign * cpu
+            self.span += sign * seconds
+
+    def sample(self, t, row):
+        item = (
+            t,
+            row.get("used") or 0,
+            row.get("elapsed") or 0,
+            row.get("initial") == 0,
+        )
+        if self.rows and self.rows[-1][0] == t:
+            self.change(self.rows.pop(), -1)
+            self.peaks.clear()
+            # This only happens on restart in the same second.
+            for old in self.rows:
+                self.peak(old[0], old[4])
+        self.rows.append((*item, row.get("rss") or 0))
+        self.change(item, 1)
+        self.peak(t, row.get("rss") or 0)
+
+    def peak(self, t, value):
+        while self.peaks and self.peaks[-1][1] <= value:
+            self.peaks.pop()
+        self.peaks.append((t, value))
+
+    def view(self, t, ms):
+        bucket = math.ceil(ms)
+        self.groups.append((t, bucket))
+        self.bins[bucket] += 1
+        self.count += 1
+
+    def read(self, now):
+        cutoff = now - 86400
+        while self.rows and self.rows[0][0] <= cutoff:
+            self.change(self.rows.popleft(), -1)
+        while self.peaks and self.peaks[0][0] <= cutoff:
+            self.peaks.popleft()
+        while self.groups and self.groups[0][0] <= cutoff:
+            _, k = self.groups.popleft()
+            self.bins[k] -= 1
+            self.count -= 1
+            if not self.bins[k]:
+                del self.bins[k]
+        rank = math.ceil(0.95 * self.count)
+        p95 = None
+        for ms in sorted(self.bins):
+            rank -= self.bins[ms]
+            if rank <= 0:
+                p95 = ms
+                break
+
+        def percent(v, s):
+            return round(100 * v / s, 3) if s > 1e-8 else None
+
+        return dict(
+            samples=len(self.rows),
+            cpu=percent(self.cpu, self.seconds),
+            steady_cpu=percent(self.steady, self.span),
+            steady_seconds=self.span,
+            rss=self.peaks[0][1] if self.peaks else None,
+            seconds=self.seconds,
+            views=self.count,
+            p95=p95,
+        )
+
+
 def trial(db, now):
-    samples, cpu, rss, seconds = db.execute(
-        """select count(*),round(sum(json_extract(data,'$.used'))*100/sum(json_extract(data,'$.elapsed')),3),max(json_extract(data,'$.rss')),sum(json_extract(data,'$.elapsed')) from samples where step=10 and t>?""",
-        (now - 86400,),
-    ).fetchone()
-    steady_cpu, steady_seconds = db.execute(
-        """select round(100*sum(json_extract(data,'$.used'))/sum(json_extract(data,'$.elapsed')),3),sum(json_extract(data,'$.elapsed')) from samples where step=10 and t>? and json_extract(data,'$.initial')=0""",
-        (now - 86400,),
-    ).fetchone()
-    ms = sorted(
-        x for (x,) in db.execute("select ms from views where t>?", (now - 86400,))
-    )
-    return dict(
-        samples=samples,
-        steady_cpu=steady_cpu,
-        steady_seconds=steady_seconds,
-        cpu=cpu,
-        rss=rss,
-        seconds=seconds,
-        views=len(ms),
-        p95=ms[math.ceil(0.95 * len(ms)) - 1] if ms else None,
-    )
+    return Window(db, now).read(now)
 
 
 def transfer(body, accepted):
@@ -186,6 +269,36 @@ def transfer(body, accepted):
     return body, None
 
 
+_prefix = None
+_prefix_lock = threading.Lock()
+
+
+def data_body(snapshot, accepted):
+    """Reuse the gzip prefix of the immutable C snapshot, leaving live fields fresh."""
+    import zlib
+
+    global _prefix
+    fields = snapshot.copy()
+    if not fields.get("c") or "gzip" not in [
+        v.strip().lower() for v in accepted.split(",")
+    ]:
+        return transfer(json.dumps(fields, ensure_ascii=False).encode(), accepted)
+    c = fields.pop("c")
+    with _prefix_lock:
+        if _prefix is None or _prefix[0] is not c:
+            compressor = zlib.compressobj(1, wbits=31)
+            block = compressor.compress(
+                b'{"c":' + json.dumps(c, ensure_ascii=False).encode()
+            )
+            _prefix = (c, block, compressor)
+        _, block, compressor = _prefix
+        stream = compressor.copy()
+    tail = (
+        b"," + json.dumps(fields, ensure_ascii=False).encode()[1:] if fields else b"}"
+    )
+    return block + stream.compress(tail) + stream.flush(), "gzip"
+
+
 def serve(host):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -193,6 +306,7 @@ def serve(host):
 
         def do_GET(self):
             start = time.monotonic()
+            own = time.thread_time()
             if self.path == "/":
                 page = Path(__file__).with_name("index.html")
                 body = (
@@ -213,7 +327,9 @@ def serve(host):
                     return self.send_error(503)
                 body = json.dumps(card, ensure_ascii=False).encode()
             elif self.path == "/data":
-                body = json.dumps(state, ensure_ascii=False).encode()
+                body, encoding = data_body(
+                    state, self.headers.get("Accept-Encoding", "")
+                )
             elif self.path in ["/history/" + str(h) for h in (1, 6, 24, 168, 720)]:
                 db = sqlite3.connect(DB)
                 body = json.dumps(
@@ -222,7 +338,8 @@ def serve(host):
                 db.close()
             else:
                 return self.send_error(404)
-            body, encoding = transfer(body, self.headers.get("Accept-Encoding", ""))
+            if self.path != "/data":
+                body, encoding = transfer(body, self.headers.get("Accept-Encoding", ""))
             self.send_response(200)
             self.send_header("Vary", "Accept-Encoding")
             if encoding:
@@ -236,8 +353,16 @@ def serve(host):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            jobcpu.pending.append(
+                (int(time.time()), "http:" + self.path, time.thread_time() - own, 0)
+            )
             requests.append(
-                (int(time.time()), round((time.monotonic() - start) * 1000, 3))
+                (
+                    int(time.time()),
+                    round((time.monotonic() - start) * 1000, 3),
+                    host,
+                    self.path,
+                )
             )
 
     while True:
@@ -254,7 +379,7 @@ def worker(key, interval, fn):
     while True:
         start = time.monotonic()
         try:
-            state[key] = fn()
+            state[key] = jobcpu.measure(key, fn)
             state[key + "_at"] = int(time.time())
         except Exception as e:
             print(key, type(e).__name__, file=sys.stderr, flush=True)
@@ -268,8 +393,10 @@ def run():
     os.umask(0o077)
     ROOT.mkdir(parents=True, exist_ok=True)
     db = connect(DB)
+    state["core_types"] = core_types()
+    window = Window(db, int(time.time()))
     jobs = [
-        ("d", 600, delivery.collect),
+        ("d", 900, delivery.collect),
         ("b", 60, activity.collect),
         ("sensor", 10, sensors.slow),
         ("c", 300, usage.collect),
@@ -291,12 +418,12 @@ def run():
     tick = 0
     peak = 0
     seen = {}
-    state["core_types"] = core_types()
     state["memory_gib"] = psutil.virtual_memory().total / 2**30
     psutil.cpu_percent(percpu=True)
     psutil.cpu_percent()
     while True:
         start = time.monotonic()
+        own = time.thread_time()
         t = int(time.time())
         load = psutil.cpu_percent()
         if not ring or t - ring[-1]["t"] > 2:
@@ -352,8 +479,18 @@ def run():
             last, cpu = start, used
             peak = 0
             while requests:
-                db.execute("insert into views values(?,?)", requests.popleft())
+                view = requests.popleft()
+                db.execute(
+                    "insert into views(t,ms,address,route) values(?,?,?,?)", view
+                )
+                window.view(*view[:2])
+            while jobcpu.pending:
+                db.execute(
+                    "insert into job_cpu values(?,?,?,?)", jobcpu.pending.popleft()
+                )
+            window.sample(t, row)
             record(db, t, row)
+            jobcpu.pending.append((t, "a", time.thread_time() - own, 0))
             if tick % 6 == 0 or "trial" not in state:
                 b = state.get("b") or {}
                 db.execute(
@@ -365,12 +502,14 @@ def run():
                     ),
                 )
                 db.commit()
-                state["trial"] = trial(db, t)
+                state["trial"] = jobcpu.measure("trial", window.read, t)
                 tmp = ROOT / "summary.tmp"
-                raw = summary.encode(state, row, t, db)
+                raw = jobcpu.measure("summary", summary.encode, state, row, t, db)
                 if raw:
                     tmp.write_bytes(raw)
                     tmp.replace(ROOT / "summary.json")
+        else:
+            jobcpu.pending.append((t, "a", time.thread_time() - own, 0))
         time.sleep(max(0, 1 - time.monotonic() + start))
 
 

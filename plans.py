@@ -1,6 +1,7 @@
 """Read plan labels only. Never retain the CLI response."""
 
 import json, os, re, subprocess
+import jobcpu
 from datetime import date
 from pathlib import Path
 import yaml
@@ -51,7 +52,7 @@ def detect(vendor, folder):
             else ["agy", "usage", "--json"]
         )
         data = json.loads(
-            subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=10)
+            jobcpu.check_output(cmd, stderr=subprocess.DEVNULL, timeout=10)
         )
         if vendor == "claude":
             return label(data.get("subscriptionType"))
