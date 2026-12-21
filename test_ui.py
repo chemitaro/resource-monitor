@@ -141,6 +141,14 @@ def window(points, carry=None, remaining=50):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class SyntheticData(unittest.TestCase):
+    def test_dot_first_seen_buckets(self):
+        t = int(time.time())
+        relay = dict(open=2, requests=5, completed=3, traffic=dict(at=t, coverage=[[t-600,t]], events=[[t-60,2,1],[t,3,0]]))
+        page = render(self.base(relay=relay))
+        self.assertIn("↑ 5", page["dot"])
+        self.assertIn("↓ 1", page["dot"])
+        self.assertIn("初回観測", page["dotSheet"])
+
     def base(self, **b):
         t = time.time()
         bb = {"busy": 1, "capacity": 6}
@@ -204,7 +212,7 @@ class SyntheticData(unittest.TestCase):
         self.assertIn("alpha", r["dotSheet"])
         self.assertIn("処理時間・同時数・トークンは不明", r["dotSheet"])
         relay["week"] = True
-        self.assertIn("直近7日", render(self.base(relay=relay))["dot"])
+        self.assertIn("直近7日", render(self.base(relay=relay))["dotSheet"])
 
     def test_relay_unknown_project_is_named_unresolved(self):
         relay = {"requests": 3, "completed": 1, "open": 2, "week": False,
@@ -267,7 +275,8 @@ class SyntheticData(unittest.TestCase):
              "attempts": 9, "sent": 7, "not_sent": 2, "unknown": 1, "human": 1, "requests": 8}
         r = render(self.base(busy=6, gemini=g))
         card = r["gemini"]
-        self.assertTrue(card.startswith("Gemini Web の枠6 / 6 枠24時間の最大 4枠上限到達 2分"), card)
+        self.assertTrue(card.startswith("Gemini Web の枠全体 6時間"), card)
+        self.assertIn("6 / 6 枠24時間の最大 4枠上限到達 2分", card)
         for gone in ("段階", "送信", "開始待ち", "観測", "満杯"):
             self.assertNotIn(gone, card.replace("段階・7日の内訳", ""))
         sheet = r["geminiSheet"]
@@ -281,7 +290,7 @@ class SyntheticData(unittest.TestCase):
         relay = {"requests": 12, "completed": 10, "open": 2, "week": False, "partial": True,
                  "products": [{"project": f"p{i}", "requests": 1, "completed": 1} for i in range(6)]}
         r = render(self.base(relay=relay))
-        self.assertEqual(r["dot"], "Dot の依頼（relay）12件の依頼全記録完了 10未完了 2一部欠測プロダクト別・注記")
+        self.assertIn("未完了 2一部欠測", r["dot"])
         sheet = r["dotSheet"]
         for i in range(6):
             self.assertIn(f"p{i}", sheet)

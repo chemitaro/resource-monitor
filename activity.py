@@ -292,12 +292,18 @@ def collect():
     except (OSError, sqlite3.Error, ValueError):
         projects = {}
     try:
-        with (HOME / ".orca-relay/daily4/mini.jsonl").open() as stream:
+        with (
+            (HOME / ".orca-relay/daily4/mini.jsonl").open() as stream,
+            closing(sqlite3.connect(DB)) as db,
+        ):
             relay = result["relay"] = events.relay_stats(
-                (json.loads(line) for line in stream if line.endswith("\n")), projects
+                (json.loads(line) for line in stream if line.endswith("\n")),
+                projects,
+                db,
+                int(time.time()),
             )
             result.update(running=relay["open"], completed=relay["completed"])
-    except (ValueError, OSError, TypeError, AttributeError):
+    except (ValueError, OSError, TypeError, AttributeError, sqlite3.Error):
         result["relay"] = None
     try:
         result["docker"] = len(

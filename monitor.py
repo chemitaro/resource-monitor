@@ -1,7 +1,7 @@
 import collections, json, math, os, sqlite3, threading, time, sys
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import psutil
+import psutil, plistlib, subprocess
 
 ROOT = Path(os.getenv("MONITOR_STATE", Path.home() / ".local/state/resource-monitor"))
 DB = ROOT / "monitor.db"
@@ -24,10 +24,44 @@ def connect(path):
     return db
 
 
+def core_types():
+    try:
+        tree = plistlib.loads(
+            subprocess.check_output(
+                ["ioreg", "-l", "-p", "IODeviceTree", "-r", "-n", "cpus", "-a"],
+                timeout=3,
+            )
+        )
+        nodes = tree[0]["IORegistryEntryChildren"]
+        types = {x["logical-cpu-id"]: x["cluster-type"][:1].decode() for x in nodes}
+        return [types[i] for i in range(len(types))]
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        KeyError,
+        ValueError,
+        IndexError,
+        TypeError,
+    ):
+        return []
+
+
 def aggregate(rows):
     out = {}
     for key in dict.fromkeys(k for row in rows for k in row):
         if key in ("t", "seconds", "overlap", "observed", "pressure_seconds"):
+            continue
+        if key == "cores":
+            samples = [r for r in rows if r.get("cores")]
+            if samples and len({len(r["cores"]) for r in samples}) == 1:
+                weights = [r.get("core_seconds", r.get("seconds", 1)) for r in samples]
+                out["core_seconds"] = sum(weights)
+                out["cores"] = [
+                    round(sum(v * w for v, w in zip(core, weights)) / sum(weights), 1)
+                    for core in zip(*(r["cores"] for r in samples))
+                ]
+            continue
+        if key == "core_seconds":
             continue
         if key.endswith("_max"):
             continue
@@ -96,6 +130,15 @@ def history(db, hours, now):
         if rows and t - rows[-1]["t"] > step * 1.6:
             rows.append(dict(t=t - step, gap=True))
         rows.append(dict(t=t, **json.loads(data)))
+    # Show the incomplete five-minute bucket immediately after collection.
+    if step == 300:
+        since = max(now - now % 300, now - hours * 3600)
+        for t, data in db.execute(
+            "select t,data from samples where step=10 and t>=? order by t", (since,)
+        ):
+            if rows and t - rows[-1]["t"] > (480 if rows[-1]["t"] < since else 16):
+                rows.append(dict(t=t - 10, gap=True))
+            rows.append(dict(t=t, **json.loads(data)))
     if len(rows) < 800:
         return rows
     size = math.ceil(len(rows) / 800)
@@ -171,7 +214,7 @@ def serve(host):
                 body = json.dumps(card, ensure_ascii=False).encode()
             elif self.path == "/data":
                 body = json.dumps(state, ensure_ascii=False).encode()
-            elif self.path in ["/history/" + str(h) for h in (1, 24, 168, 720)]:
+            elif self.path in ["/history/" + str(h) for h in (1, 6, 24, 168, 720)]:
                 db = sqlite3.connect(DB)
                 body = json.dumps(
                     history(db, int(self.path.split("/")[-1]), int(time.time()))
@@ -248,6 +291,9 @@ def run():
     tick = 0
     peak = 0
     seen = {}
+    state["core_types"] = core_types()
+    state["memory_gib"] = psutil.virtual_memory().total / 2**30
+    psutil.cpu_percent(percpu=True)
     psutil.cpu_percent()
     while True:
         start = time.monotonic()
@@ -259,6 +305,7 @@ def run():
         valid = b.get("agents") != None and 0 <= t - state.get("b_at", 0) < 60
         pressure = sensors.pressure()
         slow = state.get("sensor") if t - state.get("sensor_at", 0) < 15 else None
+        memory = psutil.virtual_memory()
         ring.append(
             dict(
                 t=t,
@@ -266,7 +313,8 @@ def run():
                 pressure=pressure,
                 observed=int(valid and pressure != None),
                 overlap=int(bool(valid and pressure and len(b["agents"]) >= 2)),
-                free=round(psutil.virtual_memory().available / 2**30, 2),
+                memory=memory.percent,
+                free=round(memory.available / 2**30, 2),
                 swap=round(psutil.swap_memory().used / 2**30, 3),
                 **(slow or dict(gpu=None, cpu_temp=None, temp=None, watts=None)),
             )
@@ -277,6 +325,9 @@ def run():
             used = sum(os.times()[:4])
             block = [r for r in ring if 0 <= t - r["t"] < 10]
             row = aggregate(block)
+            cores = psutil.cpu_percent(percpu=True)
+            if len(block) >= 9 and all(r["cpu"] is not None for r in block):
+                row["cores"] = cores
             db.execute(
                 "insert or replace into coverage values(?,?,?)",
                 (
