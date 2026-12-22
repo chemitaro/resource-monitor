@@ -143,12 +143,14 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), en
 .seg button[aria-pressed="true"] { background: var(--ds-surface); color: var(--ds-accent-strong); box-shadow: var(--ds-shadow-s); }
 .chart { display: block; width: 100%; height: auto; overflow: visible; }
 .gauge { position: relative; width: 100%; max-width: 420px; margin: 0 auto; }
-.gauge .afterimage { position: absolute; aspect-ratio: 1; border-radius: 50%; }
+.gauge .afterimage { position: absolute; aspect-ratio: 1; border-radius: 50%; pointer-events: none; }
 .gauge .needles { position: absolute; inset: 0; }
 .speeds { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; font-variant-numeric: tabular-nums; }
-.speeds li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, .6fr) minmax(0, 1fr) minmax(0, 1.4fr); gap: 0 6px; align-items: baseline; }
+.speeds li { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1.15fr); gap: 0 6px; align-items: baseline; }
 .speeds .name { font-weight: 650; overflow-wrap: anywhere; }
 .speeds .sw { margin-right: 7px; }
+.speeds .speed b { font-size: 15px; }
+.speeds .speed small { margin-left: 4px; color: var(--ds-muted); font-size: 12px; white-space: nowrap; }
 .speeds .asof { grid-column: 1 / -1; padding-left: 17px; color: var(--ds-muted); font-size: 12px; }
 /* One sweep per new value; nothing keeps running afterwards. */
 @media (prefers-reduced-motion: no-preference) {
@@ -774,30 +776,27 @@ function speedNote(w) {
   return n(w.speed, 2) + "x" + (w.provisional ? "（暫定）" : "");
 }
 // Per vendor: the used % the outlook aims at, and the needle length (all end short of the scale labels).
+// An unknown contract gets the stricter cap, so it is never called safe too early.
 const SPEED = { OpenAI: { cap: 90, len: 108 }, Anthropic: { cap: 90, len: 100 }, Antigravity: { cap: 100, len: 92 } };
 const SPEED_MAX = 2.5;
-// Averages drawn on the meter: the needle, and the far end of its afterimage. Swap them here.
+// Two averages in one mark per vendor: the needle, and the far end of its gradient. Swap them here.
 const NEEDLE_HOURS = 6, TAIL_HOURS = 12;
 // The outlook uses the 12 h average whatever the needle shows: it predicted the rest of the week more steadily.
 const OUTLOOK_HOURS = 12;
 const onScale = (v) => Math.min(SPEED_MAX, Math.max(0, v));
-// The afterimage runs from the longer, older pace to the needle, at most 0.9x wide.
+// The gradient spans the gap between the two averages, at most 0.9x wide; it says nothing about acceleration.
 function speedModel(v, w) {
-  const { cap, len } = SPEED[v.name] || { cap: 100, len: 84 };
+  const { cap, len } = SPEED[v.name] || { cap: 90, len: 84 };
   const rate = (hours) => { const r = (w.rates || []).find((x) => x.hours === hours); return r && !r.provisional && isNum(r.speed) ? r.speed : null; };
-  const full = saturated(w), r6 = rate(6), r12 = rate(12), speed = rate(NEEDLE_HOURS), tail = rate(TAIL_HOURS), pace = rate(OUTLOOK_HOURS);
+  const full = saturated(w), speed = rate(NEEDLE_HOURS), tail = rate(TAIL_HOURS), pace = rate(OUTLOOK_HOURS);
   const days = isNum(w.reset) ? (w.reset - now()) / DAY : 0;
   const room = isNum(w.remaining) ? cap - (100 - w.remaining) : null;
   const lasting = isNum(room) && days > 0 ? Math.max(0, room) / days * 7 / 100 : null;
-  const m = { len, cap, speed: null, lasting, past: null, spread: 0, trend: "—", outlook: "—" };
-  if (full) return { ...m, trend: "上限に到達", outlook: "" };
-  if (![speed, tail, r6, r12, pace].every(isNum)) return { ...m, trend: "記録待ち", outlook: isNum(w.remaining) ? `残り${n(w.remaining, w.remaining % 1 ? 1 : 0)}%` : "残量 欠測" };
-  m.speed = speed;
+  const m = { len, cap, speed: null, tail: null, lasting, past: null, state: null, outlook: "—" };
+  if (full) return { ...m, state: "上限に到達", outlook: "" };
+  if (![speed, tail, pace].every(isNum)) return { ...m, state: "記録待ち", outlook: isNum(w.remaining) ? `残り${n(w.remaining, w.remaining % 1 ? 1 : 0)}%` : "残量 欠測" };
+  m.speed = speed; m.tail = tail;
   m.past = Math.min(speed + 0.9, Math.max(speed - 0.9, tail));
-  m.spread = Math.abs(speed - m.past);
-  // Points used in the last 6 h minus the 6 h before (2 * r12 - r6); rounded because the rates carry three decimals.
-  const diff = Math.round(2 * (r6 - r12) * 6 / 1.68 * 100) / 100;
-  m.trend = diff >= 6 ? "↑ 急上昇" : diff >= 3 ? "↑ 上昇中" : diff <= -6 ? "↓ 急低下" : diff <= -3 ? "↓ 低下中" : "→ 横ばい";
   if (isNum(lasting)) {
     const left = room / (pace * 100 / 7);
     m.outlook = room <= 0 ? `${cap}%に到達済み` : pace <= lasting ? "余裕あり"
@@ -805,7 +804,7 @@ function speedModel(v, w) {
   }
   return m;
 }
-const swept = new Map();  // contract -> last value swept to, so polling the same value never moves a needle again
+const swept = new Map();  // contract -> last needle value, so polling the same value never moves a needle again
 function renderSpeed() {
   const card = $("card-speed"), list = windowList();
   const head = el("div", { class: "card__head" }, el("h3", { class: "card__title" }, more("消費速度", () => speedDetail(list))), el("span", { class: "card__meta" }, `針は直近${NEEDLE_HOURS}時間・残像の端は${TAIL_HOURS}時間の平均`));
@@ -816,11 +815,11 @@ function renderSpeed() {
   const arc = (a, b, tone) => sv("path", { d: `M${at(P(a, R))}A${R} ${R} 0 0 1 ${at(P(b, R))}`, fill: "none", stroke: `var(--ds-${tone})`, "stroke-width": 9, opacity: 0.55 });
   const stale = late(data.c_at, 300);
   const items = list.map(({ v, w, contract }) => {
-    const m = speedModel(v, w), key = isNum(m.speed) ? `${m.speed.toFixed(2)}/${m.past.toFixed(2)}` : null;
+    const m = speedModel(v, w);
     const from = isNum(m.past) ? onScale(m.past) : null, to = isNum(m.speed) ? onScale(m.speed) : null;
-    const seen = m.spread >= 0.03 && from !== to;
-    const sweep = seen && swept.get(contract) !== key ? true : null;
-    swept.set(contract, key);
+    const seen = isNum(to) && Math.round(Math.abs(to - from) * 1000) >= 30;  // width on the scale, 0.03x or more
+    const sweep = seen && swept.get(contract) !== m.speed ? true : null;
+    swept.set(contract, m.speed);
     return { v, w, contract, m, from, to, seen, sweep, c: stale ? "var(--s-other)" : v.c };
   });
 
@@ -829,13 +828,18 @@ function renderSpeed() {
     const edge = v === 0 || v === SPEED_MAX, [x, y] = P(v, edge ? R : R - 15);
     scale.append(sv("text", { x: x.toFixed(1), y: (y + (edge ? 17 : 4)).toFixed(1), "text-anchor": "middle", text: label }));
   }
-  for (const { v, m } of items) if (isNum(m.lasting))
-    scale.append(sv("polygon", { class: "lasting", points: [P(m.lasting, R + 8), P(m.lasting, R + 21, -0.05), P(m.lasting, R + 21, 0.05)].map(at).join(" "), fill: v.c }));
+  // Triangles that would cover each other step outwards, so every vendor's colour stays visible.
+  const placed = [];
+  for (const { v, m } of items) if (isNum(m.lasting)) {
+    const x = onScale(m.lasting), r = R + 8 + 9 * placed.filter((p) => Math.abs(p - x) < 0.08).length;
+    placed.push(x);
+    scale.append(sv("polygon", { class: "lasting", points: [P(x, r), P(x, r + 13, -0.05), P(x, r + 13, 0.05)].map(at).join(" "), fill: v.c }));
+  }
 
   // Afterimages: a conic wedge from the past end (clear) to the needle (strongest). All of them lie under all needles.
   const deg = (v) => v / SPEED_MAX * 180;
   const trails = items.filter((i) => i.seen).map(({ m, from, to, sweep, c }) => {
-    const span = Math.abs(deg(to) - deg(from)), top = 16 + 20 * Math.min(1, m.spread / 0.7);
+    const span = Math.abs(deg(to) - deg(from)), top = 30;
     const tint = (a) => `color-mix(in srgb, ${c} ${a.toFixed(1)}%, transparent)`;
     const stops = [[0, 0], [0.35 * top, 0.55 * span], [top, span]];
     if (to < from) stops.reverse().forEach((s) => { s[1] = span - s[1]; });
@@ -852,18 +856,20 @@ function renderSpeed() {
   }
   needles.append(sv("circle", { class: "hub", cx, cy, r: 7, fill: "var(--ds-text)" }));
 
-  const rows = items.map(({ v, w, contract, m }) => ({ c: v.c, name: v.name + (VENDORS[contract] ? "" : `（${contract}）`), speed: isNum(m.speed) ? `${n(m.speed, 1)}x` : "—", trend: m.trend, outlook: m.outlook, asof: stale ? `最終記録 ${when(w.asof)}` : null }));
-  const label = "消費速度のメーター。" + rows.map((r) => [r.name, r.speed, r.trend, r.outlook].filter(Boolean).join(" ")).join("、");
+  // One decimal, two past the end of the scale, where the needle cannot show the difference.
+  const times = (x) => `${n(x, x > SPEED_MAX ? 2 : 1)}x`;
+  const rows = items.map(({ v, w, contract, m }) => ({ c: v.c, name: v.name + (VENDORS[contract] ? "" : `（${contract}）`), speed: isNum(m.speed) ? times(m.speed) : m.state, tail: isNum(m.tail) ? `${TAIL_HOURS}h ${times(m.tail)}` : null, outlook: m.outlook, asof: stale ? `最終記録 ${when(w.asof)}` : null }));
+  const label = `消費速度のメーター。針は直近${NEEDLE_HOURS}時間の平均、グラデーションの端は直近${TAIL_HOURS}時間の平均。` + rows.map((r) => [r.name, r.speed, r.tail, r.outlook].filter(Boolean).join(" ")).join("、");
   fill(card, head, el("div", { class: "gauge", role: "img", "aria-label": label }, scale, trails, needles),
     el("ul", { class: "speeds" }, rows.map((r) => el("li", null,
       el("span", { class: "name" }, el("span", { class: "sw", vars: { "--c": r.c } }), r.name),
-      el("span", null, r.speed), el("span", null, r.trend), el("span", null, r.outlook),
+      el("span", { class: "speed" }, r.tail ? [el("b", null, r.speed), " ", el("small", null, r.tail)] : r.speed), el("span", null, r.outlook),
       r.asof ? el("span", { class: "asof" }, r.asof) : null))));
 }
 function speedDetail(list) {
   const rows = rowsOf(), t = now();
   openSheet("消費速度",
-    el("p", { class: "small muted", style: "margin:0" }, `1.0x は7日で100%を使う速さです。針は直近${NEEDLE_HOURS}時間の平均、残像の端は直近${TAIL_HOURS}時間の平均です。針は残像の反対側へ動いています。`),
+    el("p", { class: "small muted", style: "margin:0" }, `1.0x は7日で100%を使う速さです。針は直近${NEEDLE_HOURS}時間の平均、グラデーションの端は直近${TAIL_HOURS}時間の平均です。`),
     el("p", { class: "small muted", style: "margin:0" }, `外側の三角は、OpenAI と Anthropic は使用90%、Antigravity は100%に、リセットの時点でちょうど届く速さです。「約N日で90%」と「余裕あり」は、先の予測がより安定している直近${OUTLOOK_HOURS}時間の平均で計算するため、針と三角の位置関係と合わないことがあります。`),
     list.map(({ v, w, contract }) => {
       const m = speedModel(v, w);

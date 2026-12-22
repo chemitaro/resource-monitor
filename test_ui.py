@@ -258,7 +258,7 @@ class SyntheticData(unittest.TestCase):
             w.update(speed=value, provisional=value is not None, speed_reason=reason, plan="Max 20x", allowed_pct_day=16.7)
             d["c"]["windows"] = {"anthropic": w}
             r = render(d)
-            self.assertEqual(r["meter"]["rows"], [["Anthropic", "—", "記録待ち", "残り50%"]])
+            self.assertEqual(r["meter"]["rows"], [["Anthropic", "記録待ち", "残り50%"]])
             for text in (note, "Max 20x", "許容16.7%/日"):
                 self.assertIn(text, r["speedSheet"])
             self.assertNotIn("Max 20x", r["speed"])
@@ -296,20 +296,20 @@ class SyntheticData(unittest.TestCase):
         self.assertAlmostEqual(falling[1], 1.2, places=2)
         self.assertEqual(falling[2], sorted(falling[2], reverse=True))
         self.assertEqual(falling[2][-1], 0)
-        for r6, shown in ((1.2, 0), (1.22, 0), (1.24, 1)):
-            m = self.meter({"codex": (r6, 1.2)})
+        for r6, r12, shown in ((1.2, 1.2, 0), (0.299, 0.27, 0), (0.3, 0.27, 1), (2.6, 2.49, 0)):
+            m = self.meter({"codex": (r6, r12)})
             self.assertEqual((len(m["trails"]), len(m["needles"])), (shown, 1))
 
-    def test_afterimage_is_clamped_in_spread_opacity_and_scale(self):
+    def test_afterimage_is_clamped_in_spread_and_scale_with_constant_opacity(self):
         lo, hi, alpha = self.wedge(self.meter({"codex": (1.6, 0.2)})["trails"][0])
         self.assertAlmostEqual(lo, 0.7, places=2)
         self.assertAlmostEqual(hi, 1.6, places=2)
-        self.assertEqual(alpha[-1], 36)
+        self.assertEqual(alpha[-1], 30)
         faint = self.wedge(self.meter({"codex": (1.24, 1.2)})["trails"][0])[2]
-        self.assertTrue(16 <= max(faint) < 18, faint)
+        self.assertEqual(max(faint), 30)
         # Beyond the scale: the needle rests on the end, the row keeps the real number.
         m = self.meter({"codex": (3.6, 3.1)})  # both ends rest on the end of the scale
-        self.assertEqual((m["trails"], m["rows"][0][1]), ([], "3.6x"))
+        self.assertEqual((m["trails"], m["rows"][0][1]), ([], "3.60x 12h 3.10x"))
         self.assertAlmostEqual(m["needles"][0]["y"], 176, places=0)
         lo, hi, _ = self.wedge(self.meter({"codex": (3.0, 2.0)})["trails"][0])
         self.assertAlmostEqual(lo, 2.1, places=2)
@@ -323,46 +323,52 @@ class SyntheticData(unittest.TestCase):
 
     def test_no_needle_without_full_6_and_12_hours_or_when_saturated(self):
         part = [dict(hours=6, speed=1, provisional=False, seconds=21600), dict(hours=12, speed=1, provisional=True, seconds=30000)]
-        for case, row in (((None, 1.0), ["—", "記録待ち", "残り50%"]), ((1.0, None), ["—", "記録待ち", "残り50%"]), ((1.0, None, {"rates": part}), ["—", "記録待ち", "残り50%"]),
-                          ((1.4, 1.2, {"remaining": 0}), ["—", "上限に到達", ""])):
+        for case, row in (((None, 1.0), ["記録待ち", "残り50%"]), ((1.0, None), ["記録待ち", "残り50%"]), ((1.0, None, {"rates": part}), ["記録待ち", "残り50%"]),
+                          ((1.4, 1.2, {"remaining": 0}), ["上限に到達", ""])):
             m = self.meter({"codex": case})
             self.assertEqual((m["needles"], m["trails"]), ([], []))
             self.assertEqual(m["rows"], [["OpenAI"] + row])
 
-    def test_trend_words_change_at_three_and_six_points(self):
-        # Points in the last 6 h against 10 points in the 6 h before; one point in 6 h is 0.28x.
-        for last, word in ((16, "↑ 急上昇"), (15, "↑ 上昇中"), (13, "↑ 上昇中"), (12, "→ 横ばい"), (10, "→ 横ばい"),
-                           (8, "→ 横ばい"), (7, "↓ 低下中"), (5, "↓ 低下中"), (4, "↓ 急低下")):
-            m = self.meter({"codex": (round(last * 0.28, 3), round((last + 10) * 0.14, 3))})
-            self.assertEqual(m["rows"][0][2], word, last)
+    def test_row_shows_both_averages_and_no_trend(self):
+        r = self.meter({"codex": (2.2, 0.4), "claude": (0.84, 0.98)})
+        self.assertEqual([row[1] for row in r["rows"]], ["2.2x 12h 0.4x", "0.8x 12h 1.0x"])  # true value although the gradient is clamped
+        self.assertIn("針は直近6時間の平均、グラデーションの端は直近12時間の平均", r["label"])
+        self.assertEqual(self.meter({"codex": (2.52, 2.5)})["rows"][0][1], "2.52x 12h 2.5x")
+        for word in ("上昇", "低下", "横ばい", "↑ 急", "加速"):
+            self.assertNotIn(word, PAGE)
 
     def test_lasting_speed_and_outlook_use_each_vendor_cap(self):
         t = time.time()
         half = {"reset": t + 3.5 * 86400, "remaining": 50}  # 40 points to 90% -> 0.8x, 50 points to 100% -> 1.0x
         m = self.meter({"codex": (0.9, 0.9, half), "claude": (0.7, 0.7, half), "antigravity": (0.9, 0.9, half)})
-        self.assertEqual([r[3] for r in m["rows"]], ["約3.1日で90%", "余裕あり", "余裕あり"])
+        self.assertEqual([r[2] for r in m["rows"]], ["約3.1日で90%", "余裕あり", "余裕あり"])
         for (points, fill), value, colour in zip(m["lasting"], (0.8, 0.8, 1.0), ("openai", "anthropic", "google")):
             x, y = map(float, points.split()[:2])
             self.assertEqual(fill, f"var(--v-{colour})")
             self.assertAlmostEqual(math.degrees(math.atan2(176 - y, 180 - x)) / 72, value, places=2)
+        # Equal positions step outwards instead of hiding each other.
+        self.assertEqual(len({points for points, _ in m["lasting"]}), 3)
         for remaining, speed, text in ((20, 1.4, "約12時間で90%"), (11.5, 2.0, "約1時間で90%"), (10.1, 2.0, "1時間未満で90%"), (8, 1.0, "90%に到達済み")):
             m = self.meter({"codex": (speed, speed, {"reset": t + 3.5 * 86400, "remaining": remaining})})
-            self.assertEqual(m["rows"][0][3], text)
+            self.assertEqual(m["rows"][0][2], text)
+        # An unknown contract gets the stricter cap.
+        m = self.meter({"work": (0.84, 0.84, half)})
+        self.assertEqual(m["rows"][0][2], "約3.3日で90%")
         # The outlook follows the 12 h average even when the needle (6 h) says otherwise.
         m = self.meter({"codex": (1.2, 0.7, half), "claude": (0.6, 0.9, half)})
-        self.assertEqual([(r[1], r[3]) for r in m["rows"]], [("1.2x", "余裕あり"), ("0.6x", "約3.1日で90%")])
+        self.assertEqual([(r[1], r[2]) for r in m["rows"]], [("1.2x 12h 0.7x", "余裕あり"), ("0.6x 12h 0.9x", "約3.1日で90%")])
         # The outlook compares real values even when both lie past the scale.
         m = self.meter({"antigravity": (3.0, 3.0, {"reset": t + 86400, "remaining": 90})})
-        self.assertEqual(m["rows"][0][3], "余裕あり")
+        self.assertEqual(m["rows"][0][2], "余裕あり")
         self.assertAlmostEqual(float(m["lasting"][0][0].split()[1]), 176, places=0)
 
     def test_late_collection_greys_the_needle_and_shows_the_last_reading(self):
         fresh = self.meter({"codex": (1.4, 1.2)}, age=700)
-        self.assertEqual((fresh["needles"][0]["c"], len(fresh["rows"][0])), ("var(--v-openai)", 4))
+        self.assertEqual((fresh["needles"][0]["c"], len(fresh["rows"][0])), ("var(--v-openai)", 3))
         m = self.meter({"codex": (1.4, 1.2)}, age=800)
         self.assertEqual(m["needles"][0]["c"], "var(--s-other)")
         self.assertIn("var(--s-other)", m["trails"][0]["style"])
-        self.assertIn("最終記録 ", m["rows"][0][4])
+        self.assertIn("最終記録 ", m["rows"][0][3])
 
     def test_needle_sweeps_once_per_value(self):
         windows = {"codex": (1.4, 1.2), "claude": (0.5, 0.5)}
@@ -375,6 +381,10 @@ class SyntheticData(unittest.TestCase):
         moved = {"rows": [], "windows": {"codex": self.rated(1.4, 1.2), "claude": self.rated(0.9, 0.7)}}
         changed = self.meter(windows, after=["data"], next={"c": moved})
         self.assertEqual([k["sweep"] for k in changed["needles"]], [False, True])
+        # Only the needle's own value counts: a change of the 12 h average alone does not move it.
+        for pair, sweep in (((1.4, 1.1), False), ((1.401, 1.2), True)):
+            m = self.meter(windows, after=["data"], next={"c": {"rows": [], "windows": {"codex": self.rated(*pair)}}})
+            self.assertEqual(m["needles"][0]["sweep"], sweep)
         self.assertNotRegex(PAGE, r"(needle-sweep|afterimage-in)[^;}]*infinite")
         self.assertIn("@media (prefers-reduced-motion: no-preference) {\n  .needle[data-sweep]", PAGE)
 
