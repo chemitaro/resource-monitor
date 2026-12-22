@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -82,6 +83,7 @@ const cls = (n, c) => (n.attrs.class === c ? [n] : []).concat(n.kids.flatMap((k)
 // Later steps: "click:<i>" presses row i's title, "tick" runs the 10-second timer, "hide" hides the page, "visible" fires the return-to-page handler.
 for (const [i, how] of (CFG.after || []).entries()) setTimeout(() => {
   if (how.startsWith("click:")) { const b = cls(ids["card-orca"], "orow")[+how.slice(6)].kids.find((k) => k.tag === "button"); b.on.click(); }
+  else if (how === "data") { Object.assign(DATA, CFG.next || {}); for (const [ms, fn] of intervals) if (ms === 30000) fn(); }
   else if (how === "hide") document.hidden = true;
   else if (how === "visible") { document.hidden = false; docOn.visibilitychange(); }
   else for (const [ms, fn] of intervals) if (ms === 10000) fn();
@@ -95,7 +97,13 @@ setTimeout(() => {
     hrefs: all(li).filter((k) => k.tag === "a").map((k) => k.attrs.href), titles: all(li).map((k) => k.attrs.title).filter(Boolean),
     cost: cls(li, "linkbtn").map((k) => k.textContent), tone: (cls(li, "mark")[0] || { attrs: {} }).attrs["data-tone"] || null })) });
   const open = (id) => { const b = cls(ids[id], "more").find((k) => k.tag === "button" && k.on.click); if (!b) return ""; b.on.click(); return text("sheet-title") + "\n" + text("sheet-body"); };
-  console.log(JSON.stringify({ gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), orca: text("card-orca"), human: text("card-human"), speed: text("card-speed"),
+  const gauge = cls(ids["card-speed"], "gauge")[0];
+  const meter = gauge && { layers: gauge.kids.map((k) => k.attrs.class), label: gauge.attrs["aria-label"],
+    trails: cls(gauge, "afterimage").map((k) => ({ style: k.attrs.style, sweep: "data-sweep" in k.attrs })),
+    needles: cls(gauge, "needle").map((k) => ({ x: +k.kids[1].attrs.x2, y: +k.kids[1].attrs.y2, c: k.kids[1].attrs.stroke, sweep: "data-sweep" in k.attrs, from: k.attrs.style || null })),
+    top: gauge.kids[gauge.kids.length - 1].kids.map((k) => k.attrs.class), lasting: cls(gauge, "lasting").map((k) => [k.attrs.points, k.attrs.fill]),
+    rows: cls(ids["card-speed"], "speeds")[0].kids.map((li) => li.kids.map((k) => k.textContent)) };
+  console.log(JSON.stringify({ meter, gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), orca: text("card-orca"), human: text("card-human"), speed: text("card-speed"),
     extSub: text("ext-sub"), weekSub: text("week-sub"), humanLinks: cls(ids["card-human"], "more").filter((k) => k.tag === "a").map((k) => k.attrs.href),
     orcaHead: cls(ids["card-orca"], "ohead").map((h) => h.kids.map((k) => k.textContent)),
     orcaStale: cls(ids["card-orca"], "upd").map((u) => "data-stale" in u.attrs),
@@ -247,12 +255,128 @@ class SyntheticData(unittest.TestCase):
         for value, reason, note in [(1.2, None, "暫定"), (None, "reset", "リセット直後"), (None, "waiting", "記録待ち")]:
             d = self.base()
             w = window([], True)
-            w.update(speed=value, provisional=value is not None, speed_reason=reason)
+            w.update(speed=value, provisional=value is not None, speed_reason=reason, plan="Max 20x", allowed_pct_day=16.7)
             d["c"]["windows"] = {"anthropic": w}
             r = render(d)
-            self.assertNotIn(note, r["speed"])
-            self.assertNotIn("観測不足", r["speed"])
-            self.assertIn(note, r["speedSheet"])
+            self.assertEqual(r["meter"]["rows"], [["Anthropic", "—", "記録待ち", "残り50%"]])
+            for text in (note, "Max 20x", "許容16.7%/日"):
+                self.assertIn(text, r["speedSheet"])
+            self.assertNotIn("Max 20x", r["speed"])
+
+    def meter(self, windows, **cfg):
+        """windows: contract -> (r6, r12, overrides). Reset is 3 days away and 50% remains unless overridden."""
+        d = self.base()
+        d["c"]["windows"] = {k: self.rated(*v) for k, v in windows.items()}
+        d["c_at"] -= cfg.pop("age", 0)
+        return render(d, **cfg)["meter"]
+
+    @staticmethod
+    def rated(r6, r12, more=None):
+        w = window([], True)
+        w["rates"] = [dict(hours=h, speed=v, provisional=False, seconds=h * 3600) for h, v in ((6, r6), (12, r12)) if v is not None]
+        w.update(more or {})
+        return w
+
+    @staticmethod
+    def wedge(trail):
+        """(start value, end value, opacity in % at each stop) of an afterimage."""
+        style = trail["style"]
+        start = float(re.search(r"from (-?[\d.]+)deg", style)[1])
+        span = float(re.search(r"transparent ([\d.]+)deg\)$", style)[1])
+        return (start + 90) / 72, (start + span + 90) / 72, [float(a) for a in re.findall(r"([\d.]+)%, transparent\)", style)]
+
+    def test_afterimage_lies_on_the_side_the_needle_came_from(self):
+        rising = self.wedge(self.meter({"codex": (1.4, 1.2)})["trails"][0])
+        self.assertAlmostEqual(rising[0], 1.2, places=2)
+        self.assertAlmostEqual(rising[1], 1.4, places=2)
+        self.assertEqual(rising[2], sorted(rising[2]))
+        self.assertEqual(rising[2][0], 0)
+        falling = self.wedge(self.meter({"codex": (1.0, 1.2)})["trails"][0])
+        self.assertAlmostEqual(falling[0], 1.0, places=2)
+        self.assertAlmostEqual(falling[1], 1.2, places=2)
+        self.assertEqual(falling[2], sorted(falling[2], reverse=True))
+        self.assertEqual(falling[2][-1], 0)
+        for r6, shown in ((1.2, 0), (1.22, 0), (1.24, 1)):
+            m = self.meter({"codex": (r6, 1.2)})
+            self.assertEqual((len(m["trails"]), len(m["needles"])), (shown, 1))
+
+    def test_afterimage_is_clamped_in_spread_opacity_and_scale(self):
+        lo, hi, alpha = self.wedge(self.meter({"codex": (1.6, 0.2)})["trails"][0])
+        self.assertAlmostEqual(lo, 0.7, places=2)
+        self.assertAlmostEqual(hi, 1.6, places=2)
+        self.assertEqual(alpha[-1], 36)
+        faint = self.wedge(self.meter({"codex": (1.24, 1.2)})["trails"][0])[2]
+        self.assertTrue(16 <= max(faint) < 18, faint)
+        # Beyond the scale: the needle rests on the end, the row keeps the real number.
+        m = self.meter({"codex": (3.6, 3.1)})  # both ends rest on the end of the scale
+        self.assertEqual((m["trails"], m["rows"][0][1]), ([], "3.6x"))
+        self.assertAlmostEqual(m["needles"][0]["y"], 176, places=0)
+        lo, hi, _ = self.wedge(self.meter({"codex": (3.0, 2.0)})["trails"][0])
+        self.assertAlmostEqual(lo, 2.1, places=2)
+        self.assertAlmostEqual(hi, 2.5, places=2)
+
+    def test_every_needle_is_drawn_over_every_afterimage(self):
+        m = self.meter({"antigravity": (1.0, 0.7), "codex": (2.2, 1.5), "claude": (0.6, 1.2)})
+        self.assertEqual(m["layers"], ["chart", "afterimage", "afterimage", "afterimage", "chart needles"])
+        self.assertEqual(m["top"], ["needle", "needle", "needle", "hub"])
+        self.assertEqual([k["c"] for k in m["needles"]], ["var(--v-openai)", "var(--v-anthropic)", "var(--v-google)"])
+
+    def test_no_needle_without_full_6_and_12_hours_or_when_saturated(self):
+        part = [dict(hours=6, speed=1, provisional=False, seconds=21600), dict(hours=12, speed=1, provisional=True, seconds=30000)]
+        for case, row in (((None, 1.0), ["—", "記録待ち", "残り50%"]), ((1.0, None), ["—", "記録待ち", "残り50%"]), ((1.0, None, {"rates": part}), ["—", "記録待ち", "残り50%"]),
+                          ((1.4, 1.2, {"remaining": 0}), ["—", "上限に到達", ""])):
+            m = self.meter({"codex": case})
+            self.assertEqual((m["needles"], m["trails"]), ([], []))
+            self.assertEqual(m["rows"], [["OpenAI"] + row])
+
+    def test_trend_words_change_at_three_and_six_points(self):
+        # Points in the last 6 h against 10 points in the 6 h before; one point in 6 h is 0.28x.
+        for last, word in ((16, "↑ 急上昇"), (15, "↑ 上昇中"), (13, "↑ 上昇中"), (12, "→ 横ばい"), (10, "→ 横ばい"),
+                           (8, "→ 横ばい"), (7, "↓ 低下中"), (5, "↓ 低下中"), (4, "↓ 急低下")):
+            m = self.meter({"codex": (round(last * 0.28, 3), round((last + 10) * 0.14, 3))})
+            self.assertEqual(m["rows"][0][2], word, last)
+
+    def test_lasting_speed_and_outlook_use_each_vendor_cap(self):
+        t = time.time()
+        half = {"reset": t + 3.5 * 86400, "remaining": 50}  # 40 points to 90% -> 0.8x, 50 points to 100% -> 1.0x
+        m = self.meter({"codex": (0.9, 0.9, half), "claude": (0.7, 0.7, half), "antigravity": (0.9, 0.9, half)})
+        self.assertEqual([r[3] for r in m["rows"]], ["約3.1日で90%", "余裕あり", "余裕あり"])
+        for (points, fill), value, colour in zip(m["lasting"], (0.8, 0.8, 1.0), ("openai", "anthropic", "google")):
+            x, y = map(float, points.split()[:2])
+            self.assertEqual(fill, f"var(--v-{colour})")
+            self.assertAlmostEqual(math.degrees(math.atan2(176 - y, 180 - x)) / 72, value, places=2)
+        for remaining, speed, text in ((20, 1.4, "約12時間で90%"), (11.5, 2.0, "約1時間で90%"), (10.1, 2.0, "1時間未満で90%"), (8, 1.0, "90%に到達済み")):
+            m = self.meter({"codex": (speed, speed, {"reset": t + 3.5 * 86400, "remaining": remaining})})
+            self.assertEqual(m["rows"][0][3], text)
+        # The outlook follows the 12 h average even when the needle (6 h) says otherwise.
+        m = self.meter({"codex": (1.2, 0.7, half), "claude": (0.6, 0.9, half)})
+        self.assertEqual([(r[1], r[3]) for r in m["rows"]], [("1.2x", "余裕あり"), ("0.6x", "約3.1日で90%")])
+        # The outlook compares real values even when both lie past the scale.
+        m = self.meter({"antigravity": (3.0, 3.0, {"reset": t + 86400, "remaining": 90})})
+        self.assertEqual(m["rows"][0][3], "余裕あり")
+        self.assertAlmostEqual(float(m["lasting"][0][0].split()[1]), 176, places=0)
+
+    def test_late_collection_greys_the_needle_and_shows_the_last_reading(self):
+        fresh = self.meter({"codex": (1.4, 1.2)}, age=700)
+        self.assertEqual((fresh["needles"][0]["c"], len(fresh["rows"][0])), ("var(--v-openai)", 4))
+        m = self.meter({"codex": (1.4, 1.2)}, age=800)
+        self.assertEqual(m["needles"][0]["c"], "var(--s-other)")
+        self.assertIn("var(--s-other)", m["trails"][0]["style"])
+        self.assertIn("最終記録 ", m["rows"][0][4])
+
+    def test_needle_sweeps_once_per_value(self):
+        windows = {"codex": (1.4, 1.2), "claude": (0.5, 0.5)}
+        first = self.meter(windows)
+        self.assertEqual([k["sweep"] for k in first["needles"]], [True, False])
+        self.assertEqual(first["needles"][0]["from"], "--from:-14.4deg")
+        self.assertTrue(first["trails"][0]["sweep"])
+        same = self.meter(windows, after=["data"])
+        self.assertFalse(same["needles"][0]["sweep"] or same["trails"][0]["sweep"])
+        moved = {"rows": [], "windows": {"codex": self.rated(1.4, 1.2), "claude": self.rated(0.9, 0.7)}}
+        changed = self.meter(windows, after=["data"], next={"c": moved})
+        self.assertEqual([k["sweep"] for k in changed["needles"]], [False, True])
+        self.assertNotRegex(PAGE, r"(needle-sweep|afterimage-in)[^;}]*infinite")
+        self.assertIn("@media (prefers-reduced-motion: no-preference) {\n  .needle[data-sweep]", PAGE)
 
     def test_week_legend_is_one_line_per_contract_and_notes_are_in_the_detail(self):
         t = time.time()
