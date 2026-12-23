@@ -176,7 +176,8 @@ def hourly(db, contract, cutoff):
             db.execute(
                 """select sid,project,role,issue,?,sum(tokens),sum(cache),sum(a),count(*)-count(a)
               from events where vendor=? and t>=? and t<? group by sid,project,role,issue""",
-                (h, contract, max(h, cutoff), h + 3600),
+                # Both ends are inclusive: usage logged while collecting waits for the next run.
+                (h, contract, max(h, cutoff), min(h + 3600, cutoff + WEEK + 1)),
             )
         )
         if start < h < end:
@@ -184,6 +185,27 @@ def hourly(db, contract, cutoff):
                 "insert into hour_cache values(?,?,?)", (contract, h, json.dumps(rows))
             )
         yield from rows
+
+
+def recent_usage(db, contract, now, hours, L):
+    """Exact rolling window, both ends inclusive. Unpriced events keep their own row, so a and e stay null."""
+    return [
+        dict(
+            project=repo,
+            role=role,
+            issue=issue,
+            tokens=tokens,
+            cache=cache,
+            a=a,
+            e=a / L if a is not None and L else None,
+        )
+        for repo, role, issue, tokens, cache, a in db.execute(
+            """select project,role,issue,sum(tokens),sum(cache),sum(a)
+            from events where vendor=? and t>=? and t<=?
+            group by project,role,issue,a is null""",
+            (contract, now - hours * 3600, now),
+        )
+    ]
 
 
 def ingest(db, path, vendor, contract=None, members=None):
@@ -434,6 +456,7 @@ def collect():
         errors.append("quota")
     windows = {}
     rows = []
+    short = {hours: [] for hours in (1, 6, 24)}
     for contract, vendor in contracts.items():
         fee = plans.get(contract, {})
         account = fee.get("account", "default")
@@ -455,6 +478,8 @@ def collect():
         ).fetchone()
         L = w["L"] = leverage(a, monthly)
         w["partial"] = bool(missing or contract in errors)
+        for hours, found in short.items():
+            found.extend(recent_usage(db, contract, now, hours, L))
         for r in hourly(db, contract, now - WEEK):
             sid, repo, role, issue, t, tokens, cache, a, missing = r
             rows.append(
@@ -476,4 +501,4 @@ def collect():
     with db:
         db.execute("delete from events where t<?", (now - 90 * 86400,))
     db.close()
-    return dict(windows=windows, rows=rows, at=now, errors=errors)
+    return dict(windows=windows, rows=rows, short=short, at=now, errors=errors)

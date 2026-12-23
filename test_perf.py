@@ -56,6 +56,67 @@ class Performance(unittest.TestCase):
         db.execute("delete from events where t=3800")
         self.assertEqual(total(), 5)
 
+    def test_usage_windows_are_exact_and_match_events(self):
+        now = 10 * usage.WEEK + 1234
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            for name in (".codex/sessions", ".claude/projects", ".gemini/antigravity-cli/brain"):
+                (root / name).mkdir(parents=True)
+            db = sqlite3.connect(root / "monitor.db")
+            self.addCleanup(db.close)
+            usage.init(db)
+            spans = {1: 3600, 6: 21600, 24: 86400, 168: usage.WEEK}
+            ages = [-1, 0, 1800] + [s + x for s in spans.values() for x in (-1, 0, 1)]
+            for i, age in enumerate(ages):
+                for j, vendor in enumerate(("codex", "claude")):
+                    a = None if i % 3 == 0 else 2**i / 8
+                    db.execute(
+                        "insert into events(id,t,vendor,sid,project,role,issue,tokens,cache,a) values(?,?,?,?,?,?,?,?,?,?)",
+                        (f"{i}-{j}", now - age, vendor, "s", f"p{i % 2}", f"r{j}", "-", 2**i, i, a),
+                    )
+            # The previous week sets the multiplier behind e.
+            db.execute(
+                "insert into events(id,t,vendor,sid,project,role,issue,tokens,cache,a) values('old',?,'codex','s','p','r','-',1,0,120)",
+                (now - 10 * 86400,),
+            )
+            db.commit()
+            with (
+                patch.object(usage, "DB", root / "monitor.db"),
+                patch.object(usage, "HOME", root),
+                patch.object(usage, "ORCA", root),
+                patch.object(usage.time, "time", return_value=now),
+                patch.object(usage, "cached_label", return_value=None),
+                patch.object(usage, "prices", return_value=[]),
+                patch.object(usage, "resolve", return_value=(None, 52, False)),
+                patch.object(usage.attribution, "members", return_value={}),
+            ):
+                c = usage.collect()
+            c = json.loads(json.dumps(c))  # as the page receives it
+            self.assertNotEqual(c["windows"]["codex"]["L"], c["windows"]["claude"]["L"])
+            for hours, span in spans.items():
+                rows = c["rows"] if hours == 168 else c["short"][str(hours)]
+                # Inclusive start and end; one second outside either edge is left out.
+                inside = [i for i, age in enumerate(ages) if 0 <= age <= span]
+                self.assertEqual(sum(r["tokens"] for r in rows), 2 * sum(2**i for i in inside))
+                for key, column in (("role", "role"), ("project", "project")):
+                    pie = {}
+                    for r in rows:
+                        pie[r[key]] = pie.get(r[key], 0) + r["tokens"]
+                    direct = dict(db.execute(
+                        f"select {column},sum(tokens) from events where t between ? and ? group by 1", (now - span, now)))
+                    self.assertEqual(pie, direct)
+                priced = db.execute("select sum(a) from events where t between ? and ?", (now - span, now)).fetchone()[0]
+                self.assertAlmostEqual(sum(r["a"] or 0 for r in rows), priced or 0)
+                converted = sum(
+                    a / c["windows"][vendor]["L"]
+                    for vendor, a in db.execute(
+                        "select vendor,sum(a) from events where t between ? and ? group by 1", (now - span, now))
+                    if a is not None
+                )
+                self.assertAlmostEqual(sum(r["e"] or 0 for r in rows), converted)
+                if hours != 168:  # unpriced usage stays visible as null beside priced usage
+                    self.assertTrue(any(r["a"] is None and r["e"] is None and r["tokens"] for r in rows))
+
     def test_changes_only(self):
         with TemporaryDirectory() as d:
             f = Path(d) / "events"

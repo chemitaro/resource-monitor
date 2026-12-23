@@ -103,6 +103,17 @@ setTimeout(() => {
     needles: cls(gauge, "needle").map((k) => ({ x: +k.kids[1].attrs.x2, y: +k.kids[1].attrs.y2, c: k.kids[1].attrs.stroke, sweep: "data-sweep" in k.attrs, from: k.attrs.style || null })),
     top: gauge.kids[gauge.kids.length - 1].kids.map((k) => k.attrs.class), lasting: cls(gauge, "lasting").map((k) => [k.attrs.points, k.attrs.fill]),
     rows: cls(ids["card-speed"], "speeds")[0].kids.map((li) => li.kids.map((k) => k.textContent)) };
+  // Choose every period of the pies in turn; read the heading, both pies and the detail of each pie's first slice.
+  const pies = () => {
+    const select = ids["use-range"].kids[0], button = (id) => all(ids[id]).find((k) => k.tag === "button");
+    const bars = () => all(ids["sheet-body"]).filter((k) => k.tag === "rect" && k.attrs.rx).length;
+    const read = () => ({ sub: text("use-sub"), role: text("card-role"), repo: text("card-repo"),
+      details: ["card-role", "card-repo"].map((id) => { const b = button(id); if (!b) return null; b.on.click(); return { title: text("sheet-title"), body: text("sheet-body"), bars: bars() }; }) });
+    const out = { options: select.kids.map((k) => k.textContent), selected: select.kids.filter((k) => "selected" in k.attrs).map((k) => k.attrs.value), first: read() };
+    for (const h of ["1", "6", "24", "168"]) { select.on.change({ target: { value: h } }); out[h] = read(); }
+    out.global = ids["global-range"].textContent; out.calls = fetched.filter((p) => p.startsWith("/history")).length;
+    return out;
+  };
   console.log(JSON.stringify({ meter, gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), orca: text("card-orca"), human: text("card-human"), speed: text("card-speed"),
     extSub: text("ext-sub"), weekSub: text("week-sub"), humanLinks: cls(ids["card-human"], "more").filter((k) => k.tag === "a").map((k) => k.attrs.href),
     orcaHead: cls(ids["card-orca"], "ohead").map((h) => h.kids.map((k) => k.textContent)),
@@ -124,7 +135,7 @@ setTimeout(() => {
     prMore: cls(ids["card-pr"], "more").map((k) => k.textContent),
     prSheet: open("card-pr"), prSheetLines: lines("sheet-body", "x").xLines,
     prCost: (() => { const b = cls(ids["card-pr"], "linkbtn")[0]; if (!b) return ""; b.on.click(); return text("sheet-title") + "\n" + text("sheet-body"); })(),
-    streamsSheet: open("streams") }));
+    streamsSheet: open("streams"), pies: pies() }));
 }, CFG.wait || 50);
 """
 
@@ -467,6 +478,51 @@ class SyntheticData(unittest.TestCase):
         self.assertIn("flex-wrap: wrap", btn)
         self.assertIn("min-width: 0", btn)
         self.assertIn('style: "flex:1 1 180px;min-width:0"', PAGE)
+
+    # ---------- usage pies ----------
+    def use_data(self):
+        t = time.time()
+        row = lambda tokens, **o: {"project": "alpha", "role": "implement", "issue": "-", "tokens": tokens, "cache": 0, "a": tokens / 100, "e": tokens / 1000, **o}
+        d = self.base()
+        d["c"].update(rows=[row(700, t=t // 3600 * 3600, missing=0), row(300, t=t - 3 * 86400, missing=0, role="specify", project="beta")],
+                      short={"1": [], "6": [row(200)], "24": [row(400), row(50, a=None, e=None)]})
+        return d
+
+    def test_pies_follow_their_own_period_and_start_at_a_week(self):
+        p = render(self.use_data())["pies"]
+        self.assertEqual(p["options"], ["1週間", "24時間", "6時間", "1時間"])
+        self.assertEqual(p["selected"], ["168"])
+        self.assertEqual(p["first"], p["168"])
+        for hours, total, label in (("168", "1,000", "1週間"), ("24", "450", "24時間"), ("6", "200", "6時間")):
+            self.assertTrue(p[hours]["sub"].startswith(total + " トークン"), p[hours]["sub"])
+            for card in ("role", "repo"):
+                self.assertIn(total + "トークン", p[hours][card])
+            for d in p[hours]["details"]:
+                self.assertTrue(d["title"].endswith(f"（直近{label}）"), d["title"])
+                # The hourly bars keep the slice's seven days.
+                self.assertIn("1時間ごとのトークン（直近7日）", d["body"])
+                self.assertEqual(d["bars"], 1)
+        self.assertIn("トークン700", p["168"]["details"][0]["body"])
+        self.assertIn("トークン200", p["6"]["details"][0]["body"])
+        # An unpriced event is a partial sum, never zero.
+        self.assertIn("$0.40（換算済み小計）", p["24"]["sub"])
+        self.assertNotIn("小計", p["6"]["sub"])
+        self.assertNotIn("使い道（直近7日）", PAGE)
+
+    def test_pie_period_without_usage_differs_from_unknown(self):
+        p = render(self.use_data())["pies"]
+        self.assertEqual(p["1"]["sub"], "")
+        for card in ("role", "repo"):
+            self.assertIn("直近1時間の利用記録がありません。", p["1"][card])
+        d = self.use_data()
+        del d["c"]["short"]  # a server without the short windows
+        p = render(d)["pies"]
+        self.assertIn("利用量を取得できていません。", p["1"]["role"])
+        self.assertNotIn("0", p["1"]["role"])
+        self.assertIn("1,000", p["168"]["sub"])
+        p = render(dict(d, c=None))["pies"]
+        for hours in ("1", "168"):
+            self.assertIn("利用量を取得できていません。", p[hours]["repo"])
 
     def agents_body(self, **o):
         t = time.time()

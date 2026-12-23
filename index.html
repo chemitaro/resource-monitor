@@ -367,7 +367,7 @@ button.tile .tile__value { font-size:15px; }
     <article class="card orca" id="card-orca"></article>
   </section>
   <section class="band" aria-labelledby="h-use">
-    <h2 id="h-use">使い道（直近7日） <span class="sub" id="use-sub"></span></h2>
+    <h2 id="h-use">使い道 <span id="use-range"></span> <span class="sub" id="use-sub"></span></h2>
     <div class="stack">
       <div class="seg" role="group" aria-label="円グラフの単位" id="unit"></div>
       <div class="grid" style="--min: 340px">
@@ -548,6 +548,12 @@ function issueNo(s) { const m = /^iss-(\d+)$/.exec(String(s || "")); return m ? 
 const issueLabel = (s) => (s && s !== "-") ? String(s) : "Issueなし";
 
 function rowsOf() { const c = data.c; return c && Array.isArray(c.rows) ? c.rows : []; }
+// The pies' own period. null: this period was not collected, which is not the same as no usage.
+function useRows() {
+  if (pins.use === 168) return rowsOf();
+  const rows = data.c?.short?.[pins.use];
+  return Array.isArray(rows) ? rows : data.c ? null : [];
+}
 function groupBy(rows, keyFn) {
   const m = new Map();
   for (const r of rows) { const k = keyFn(r); if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
@@ -662,7 +668,8 @@ function hourlyBars(rows, w = sheetW(), h = 150) {
   }
   return svg;
 }
-function usageDetail(title, rows, note) {
+// weekRows: the same slice over 7 days, for the hourly bars.
+function usageDetail(title, rows, note, weekRows = rows) {
   const a = money(rows, "a"), e = money(rows, "e");
   openSheet(title,
     note ? el("p", { class: "small muted", style: "margin:0" }, note) : null,
@@ -671,7 +678,7 @@ function usageDetail(title, rows, note) {
       el("dt", null, "キャッシュ読取率"), el("dd", null, pct(cacheRate(rows), 1)),
       el("dt", null, "$A（API換算）"), el("dd", null, moneyText(a)),
       el("dt", null, "$E（想定額）"), el("dd", null, e.none ? "未確定（倍率 L が未確定）" : moneyText(e))),
-    el("div", null, el("h4", null, "1時間ごとのトークン（直近7日）"), hourlyBars(rows)),
+    el("div", null, el("h4", null, "1時間ごとのトークン（直近7日）"), hourlyBars(weekRows)),
     el("div", null, el("h4", null, "Issue別"), usageTable(rows, (r) => `${r.project} / ${issueLabel(r.issue)}`, "リポジトリ / Issue")),
     el("div", null, el("h4", null, "ロール別"), usageTable(rows, (r) => roleName(r.role), "ロール")));
 }
@@ -898,7 +905,8 @@ const secText = (v) => isNum(v) ? dur(v) : "欠測";
 const cnt = (v) => isNum(v) ? n(v) : "欠測";
 const periods = [1, 6, 24, 168];
 const durationLabel = h => h === 168 ? "7日" : h + "時間";
-const pins = {};
+const useLabel = h => h === 168 ? "1週間" : durationLabel(h);
+const pins = { use: 168 };
 let globalHours = 6;
 function available(frame) {
   if (frame === "gemini") return periods.slice(0, 3);
@@ -911,13 +919,14 @@ function hoursFor(frame) {
 }
 function selector(frame, label) {
   const selected = frame ? pins[frame] || 0 : globalHours;
-  const opts = frame ? [0, ...available(frame)] : periods;
+  const own = frame === "use";  // never follows the page-wide period
+  const opts = own ? [...periods].reverse() : frame ? [0, ...available(frame)] : periods;
   return el("select", { class: "range", "aria-label": label + "の表示期間", on: { change(e) {
     if (frame) pins[frame] = Number(e.target.value);
     else globalHours = Number(e.target.value);
-    refreshRanges();
+    if (own) renderPies(); else refreshRanges();
   }}}, opts.map(h => el("option", { value: h, selected: h === selected },
-    h ? (frame ? "固定 " : "") + durationLabel(h) :
+    own ? useLabel(h) : h ? (frame ? "固定 " : "") + durationLabel(h) :
       globalHours > available(frame).at(-1) ? "上限 24時間" : "全体 " + durationLabel(globalHours))));
 }
 function refreshRanges() {
@@ -1427,15 +1436,15 @@ function colorMap(groups) {
   return m;
 }
 function renderPies() {
-  const rows = rowsOf();
-  const e = money(rows, "e");
-  fill($("use-sub"), rows.length ? `${tok(sumTok(rows))} トークン・$E ${moneyText(e)}` : "");
+  const rows = useRows();
+  const e = money(rows || [], "e");
+  fill($("use-sub"), rows && rows.length ? `${tok(sumTok(rows))} トークン・$E ${moneyText(e)}` : "");
   pie($("card-role"), "ロール別", rows, (r) => r.role || "unknown", roleName);
   pie($("card-repo"), "リポジトリ別", rows, (r) => r.project || "unknown", (k) => k === "unknown" ? "不明" : k);
 }
 function pie(card, title, rows, keyFn, nameFn) {
   const head = cardHead(title, unit === "e" ? "$E" : "トークン");
-  if (!rows.length) return fill(card, head, el("p", { class: "empty" }, data.c === undefined ? "収集を待っています（5分ごと）。" : "直近7日の利用記録がありません。"));
+  if (!rows || !rows.length) return fill(card, head, el("p", { class: "empty" }, data.c === undefined ? "収集を待っています（5分ごと）。" : !rows || data.c === null ? "利用量を取得できていません。" : `直近${useLabel(pins.use)}の利用記録がありません。`));
   const groups = groupBy(rows, keyFn), colors = colorMap(groups);
   let slices = [...groups].map(([k, rs]) => {
     const m = money(rs, "e");
@@ -1455,7 +1464,11 @@ function pie(card, title, rows, keyFn, nameFn) {
   const R = 52, C = 2 * Math.PI * R, GAP = shown.length > 1 ? 2 : 0;
   const svg = sv("svg", { class: "donut", viewBox: "0 0 140 140", role: "group", "aria-label": `${title}の円グラフ` });
   let off = 0;
-  const open = (s) => usageDetail(`${title}：${s.name}`, s.rs, unit === "e" && s.m && s.m.partial ? "一部の利用は $E 未換算です。" : null);
+  const span = useLabel(pins.use);
+  const open = (s) => {
+    const keys = new Set(s.rs.map(keyFn));
+    usageDetail(`${title}：${s.name}（直近${span}）`, s.rs, unit === "e" && s.m && s.m.partial ? "一部の利用は $E 未換算です。" : null, rowsOf().filter((r) => keys.has(keyFn(r))));
+  };
   const fmtV = (v) => unit === "e" ? usd(v) : tok(v);
   for (const s of shown) {
     const len = s.v / total * C;
@@ -1637,6 +1650,7 @@ async function tickData() {
 }
 fill($("global-range"),selector(null,"全体"));
 fill($("host-range"),selector("host","ホスト"));
+fill($("use-range"),selector("use","使い道"));
 setupTiles(); setupUnit(); renderData(); renderLive();
 tickLive(); tickData();
 if (!document.hidden) tickAgents();
