@@ -33,7 +33,7 @@ class DashboardPage(unittest.TestCase):
     def test_reads_only_the_monitor_endpoints(self):
         self.assertEqual(
             set(re.findall(r"get\(`?\"?(/[a-z]+)", PAGE)),
-            {"/live", "/data", "/history", "/agents"},
+            {"/live", "/data", "/history", "/agents", "/reservations"},
         )
         self.assertIn('u.port = "47800"; u.pathname = "/todos"', PAGE)
 
@@ -70,6 +70,11 @@ const DATA = JSON.parse(process.argv[2]);
 const plan = Array.isArray(CFG.agents) ? CFG.agents.slice() : [];
 globalThis.fetch = async (path) => {
   fetched.push(path);
+  // /reservations: CFG.reservations {body} or nothing (unreadable); /reservations/finished: CFG.finished.
+  if (path.startsWith("/reservations")) {
+    const body = path === "/reservations" ? CFG.reservations : CFG.finished;
+    return body ? { ok: true, json: async () => body } : { ok: false, status: 503 };
+  }
   if (path !== "/agents") return { ok: true, json: async () => path === "/data" ? DATA : [] };
   const step = plan.shift();
   if (!step) throw new Error("no answer");
@@ -86,11 +91,17 @@ for (const [i, how] of (CFG.after || []).entries()) setTimeout(() => {
   else if (how === "data") { Object.assign(DATA, CFG.next || {}); for (const [ms, fn] of intervals) if (ms === 30000) fn(); }
   else if (how === "hide") document.hidden = true;
   else if (how === "visible") { document.hidden = false; docOn.visibilitychange(); }
+  else if (how === "queue") cls(ids.tiles, "tile qtile")[0].on.click();
+  else if (how === "tick5") { for (const [ms, fn] of intervals) if (ms === 5000) fn(); }
   else for (const [ms, fn] of intervals) if (ms === 10000) fn();
 }, 5 + i);
 setTimeout(() => {
   const polys = (n) => n.tag === "polyline" ? [n.attrs.points] : n.kids.flatMap(polys);
   const text = (id) => ids[id].textContent;
+  const qt = cls(ids.tiles, "tile qtile")[0];
+  const queue = { tag: qt.tag, head: cls(qt, "qtile__head")[0].textContent, held: cls(qt, "qtile__held")[0].textContent,
+    lines: cls(qt, "qline").map((l) => ({ text: l.kids.map((k) => k.textContent).filter(Boolean).join(" "), mark: (cls(l, "qmark")[0] || { attrs: {} }).attrs["data-st"] || null,
+      icon: cls(l, "ico").length > 0 })), rows: cls(document.getElementById("sheet-body"), "rows").map((u) => u.kids.map((li) => li.kids.map((k) => k.textContent))), fetches: fetched.filter((p) => p.startsWith("/reservations")) };
   // A compact list: card text, and per line its text, link targets, titles and whether a cost button is there.
   const all = (n) => [n].concat(n.kids.flatMap(all));
   const lines = (id, key) => ({ [key]: document.getElementById(id).textContent, [key + "Lines"]: cls(document.getElementById(id), "line").map((li) => ({ text: li.textContent,
@@ -114,7 +125,7 @@ setTimeout(() => {
     out.global = ids["global-range"].textContent; out.calls = fetched.filter((p) => p.startsWith("/history")).length;
     return out;
   };
-  console.log(JSON.stringify({ meter, gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), orca: text("card-orca"), human: text("card-human"), speed: text("card-speed"),
+  console.log(JSON.stringify({ queue, meter, gemini: text("card-gemini"), dot: text("card-dot"), burn: text("card-burn"), orca: text("card-orca"), human: text("card-human"), speed: text("card-speed"),
     extSub: text("ext-sub"), weekSub: text("week-sub"), humanLinks: cls(ids["card-human"], "more").filter((k) => k.tag === "a").map((k) => k.attrs.href),
     orcaHead: cls(ids["card-orca"], "ohead").map((h) => h.kids.map((k) => k.textContent)),
     orcaStale: cls(ids["card-orca"], "upd").map((u) => "data-stale" in u.attrs),
@@ -743,6 +754,79 @@ class SyntheticData(unittest.TestCase):
         self.assertEqual(r["orcaRows"], [])
         self.assertNotIn("b.orca", PAGE)
         self.assertNotIn("b.agents", PAGE)
+
+    # ---------- heavy jobs (mac-reserve) ----------
+    @staticmethod
+    def heavy(running, waiting, **o):
+        def job(i, seconds):
+            return dict(repository="sample-app", worktree=f"task-{i}", kind="gate", cores=4, mem=5, docker=False, seconds=seconds)
+        body = dict(at=time.time(), running=[job(i, 60) for i in range(running)], waiting=[job(i, 180) for i in range(waiting)],
+                    budgets=dict(cores=dict(used=4, total=6), mem=dict(used=5, total=8), docker_mem=dict(used=0, total=7)))
+        body.update(o)
+        return body
+
+    def test_heavy_tile_when_nothing_runs_or_waits(self):
+        q = render(self.base(), reservations=self.heavy(0, 0))["queue"]
+        self.assertEqual((q["tag"], q["head"]), ("button", "重い処理 ›実行中0順番待ち0"))
+        self.assertEqual(q["held"], "使用中 4/6コア・5/8GB・Docker 0/7GB")
+        self.assertEqual(q["lines"], [])
+
+    def test_heavy_tile_lists_running_first_then_the_queue(self):
+        body = self.heavy(2, 3)
+        body["waiting"][0].update(docker=True, cores=None, mem=None)
+        lines = render(self.base(), reservations=body)["queue"]["lines"]
+        self.assertEqual([x["mark"] for x in lines], ["running"] * 2 + ["waiting"] * 3)
+        self.assertEqual([x["icon"] for x in lines], [False] * 2 + [True] * 3)  # a different shape, not only a colour
+        self.assertEqual(lines[0]["text"], "実行中 4コア 5GB 1分")
+        self.assertEqual(lines[2]["text"], "順番待ち 1 — — D Docker 3分")
+        self.assertEqual(lines[4]["text"], "順番待ち 3 4コア 5GB 3分")
+
+    def test_heavy_tile_overflow_keeps_running_and_the_head_of_the_queue(self):
+        # The shim's tile has three rows, so six cells in two columns.
+        for running, waiting, r, w, more in ((3, 9, 3, 2, "+7件"), (9, 9, 4, 1, "+13件"), (0, 9, 0, 5, "+4件"), (9, 0, 5, 0, "+4件"), (1, 5, 1, 5, None)):
+            lines = render(self.base(), reservations=self.heavy(running, waiting))["queue"]["lines"]
+            marks = [x["mark"] for x in lines]
+            self.assertEqual((marks.count("running"), marks.count("waiting")), (r, w))
+            self.assertEqual(lines[-1]["text"] if None in marks else None, more)
+            if w:
+                self.assertTrue(lines[r]["text"].startswith("順番待ち 1 "), lines)
+
+    def test_heavy_tile_names_the_work_only_in_one_column(self):
+        one = render(self.base(), reservations=self.heavy(1, 1))["queue"]["lines"]
+        self.assertTrue(one[1]["text"].endswith("sample-app · task-0"))
+        two = render(self.base(), reservations=self.heavy(2, 2))["queue"]["lines"]
+        self.assertFalse(any("task" in x["text"] for x in two))
+
+    def test_heavy_failure_leaves_the_page_working(self):
+        r = render(self.base(gemini=None), after=["queue"])
+        self.assertEqual(r["queue"]["head"], "重い処理 ›実行中—順番待ち—")
+        self.assertEqual(r["queue"]["held"], "取得できません")
+        self.assertIn("依頼の記録：欠測", r["gemini"])
+
+    def test_heavy_is_asked_every_5_seconds_only_while_shown(self):
+        r = render(self.base(), hidden=True, reservations=self.heavy(0, 0), after=["tick5"])
+        self.assertIn(5000, r["intervalsMs"])
+        self.assertEqual(r["queue"]["fetches"], [])
+        r = render(self.base(), reservations=self.heavy(0, 0), after=["tick5"])
+        self.assertEqual(r["queue"]["fetches"], ["/reservations"] * 2)  # the finished jobs only with the modal
+
+    def test_heavy_sheet_lists_everything(self):
+        body = self.heavy(2, 7)
+        body["running"][1].update(repository=None, worktree=None, kind=None, cores=None, mem=None, docker=None, seconds=None)
+        body["waiting"][0].update(kind="owner", docker=True)
+        body["waiting"][1].update(kind="full")
+        body["waiting"][2].update(kind="night")
+        done = [dict(repository="fix-a", worktree=None, kind="full", cores=2, cpu=2.6, mem=3, peak=3.4, wait=4, run=60, ok=False, over=["cpu", "mem"]),
+                dict(repository="fix-b", worktree=None, kind="full", cores=2, cpu=None, mem=None, peak=None, wait=None, run=None, ok=True, over=[])]
+        q = render(self.base(), reservations=body, finished=done, after=["queue"], wait=80)["queue"]
+        self.assertEqual(q["fetches"].count("/reservations/finished"), 1)
+        run, wait, end = q["rows"]
+        self.assertEqual(run, [["実行中", "sample-app · task-0", "マージ前・4コア・5GB・1分"], ["実行中", "—", "—・—・—・—"]])
+        self.assertEqual(len(wait), 7)
+        self.assertEqual(wait[0], ["順番 1", "sample-app · task-0", "本人・4コア・5GB・Docker・3分"])
+        self.assertTrue(wait[1][2].startswith("ふつう") and wait[2][2].startswith("夜間"))
+        self.assertEqual(end[0], ["失敗", "fix-a", "予約より多い：CPU・メモリ", "ふつう・待ち 4秒・実行 1分", "CPU 予約 2コア → 実測 2.6コア / メモリ 予約 3GB → 実測 3.4GB"])
+        self.assertEqual(end[1], ["成功", "fix-b", "ふつう・待ち —・実行 —", "CPU 予約 2コア → 実測 — / メモリ 予約 — → 実測 —"])
 
     # ---------- merged PRs ----------
     def pr_data(self, count, linked=True, failed=None, usage=True):

@@ -180,6 +180,27 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), en
 .tile__value small { font-size: 12px; color: var(--ds-muted); font-weight: 600; margin-left: 2px; }
 .tile__spark { width: 100%; }
 .tile__spark polyline { fill: none; stroke: var(--ds-accent); stroke-width: 1.5; }
+/* Heavy jobs of mac-reserve: two cells wide. Size containment lets the neighbours alone set the row's height. */
+button.tile.qtile { grid-column: span 2; height: auto; min-height: 90px; contain: size; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 2px; align-items: stretch; }
+.qtile__head { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; font-size: 12px; line-height: 18px; color: var(--ds-muted); }
+.qtile__head b { margin-left: 3px; font-size: 15px; color: var(--ds-text); font-variant-numeric: tabular-nums; }
+.qtile__head .tile__label { margin-right: auto; }
+.qtile__held { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 15px; color: var(--ds-muted); font-variant-numeric: tabular-nums; }
+.qlines { display: grid; grid-auto-rows: 16px; gap: 0 12px; min-width: 0; min-height: 0; overflow: hidden; font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.qlines[data-two] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-flow: column; grid-template-rows: repeat(var(--rows), 16px); }
+.qline { position: relative; display: flex; gap: 5px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.qline > * { flex: none; }
+.qline .no { margin-left: -2px; font-weight: 700; }
+/* Running: the agents' turning ring. Waiting: an hourglass. */
+.qmark { position: relative; width: 11px; height: 11px; align-self: center; }
+.qmark[data-st="running"] { border: 1.5px solid var(--ds-ok-line); border-radius: 50%; }
+.qmark[data-st="running"]::after { content: ""; position: absolute; inset: -1.5px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--ds-ok); border-right-color: var(--ds-ok); animation: omark-spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .qmark[data-st="running"]::after { animation: none; } }
+.qmark[data-st="waiting"] { color: var(--ds-warn-ink); }
+.qmark svg.ico { display: block; width: 11px; height: 11px; stroke-width: 2.4; }
+.qline .what { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ds-muted); }
+.qline .dk { padding: 0 3px; border: 1px solid var(--ds-note-line); border-radius: 3px; background: var(--ds-note-bg); color: var(--ds-note-ink); font-size: 10px; line-height: 13px; align-self: center; font-weight: 700; }
+@media (max-width: 480px) { button.tile.qtile { grid-column: 1 / -1; min-height: 116px; } }
 .tile[data-tone] { border-color: var(--tone-line); background: var(--tone-bg); }
 
 /* Rows */
@@ -1170,6 +1191,89 @@ function setupTiles() {
     box.append(div);
   }
 }
+
+// ---------- mac-reserve: heavy jobs that run or wait for cores and memory ----------
+// /reservations (same origin) is asked every 5 seconds while the page is shown. ok: null loading, false unreadable.
+let queue = { body: null, ok: null }, queueSeq = 0, queueShown = 0, queueTile = null;
+const KIND = { owner: "本人", gate: "マージ前", full: "ふつう", night: "夜間" };
+const gb = (v) => isNum(v) ? v.toLocaleString("ja-JP", { maximumFractionDigits: 1 }) : "—";
+const coresText = (v) => isNum(v) ? `${gb(v)}コア` : "—";
+const memText = (v) => isNum(v) ? `${gb(v)}GB` : "—";
+const whatText = (r) => r.repository && r.worktree ? `${r.repository} · ${r.worktree}` : r.repository || r.worktree || "—";
+const jobs = (v) => Array.isArray(v) ? v.filter((r) => r && typeof r === "object") : [];
+async function tickQueue() {
+  const seq = ++queueSeq;
+  let body = null;
+  try { const r = await get("/reservations", 8000); if (r && Array.isArray(r.waiting) && r.budgets) body = r; } catch {}
+  if (seq < queueShown) return;
+  queueShown = seq;
+  queue = { body, ok: !!body };
+  try { renderQueue(); } catch (err) { console.error("renderQueue", err); }
+}
+function heldText(b) {
+  const of = (k) => { const v = b && b[k] || {}; return `${gb(v.used)}/${gb(v.total)}`; };
+  return `使用中 ${of("cores")}コア・${of("mem")}GB・Docker ${of("docker_mem")}GB`;
+}
+const HOURGLASS = "M6 3h12M6 21h12M7 3c0 5 4 6.5 5 9 1-2.5 5-4 5-9M7 21c0-5 4-6.5 5-9 1 2.5 5 4 5 9";
+// no: the place in the queue; null for a running job. The hidden words tell the two apart for screen readers.
+function queueLine(r, no, what) {
+  return el("span", { class: "qline" },
+    el("span", { class: "qmark", "data-st": no ? "waiting" : "running", "aria-hidden": "true" }, no ? sv("svg", { class: "ico", viewBox: "0 0 24 24" }, sv("path", { d: HOURGLASS })) : null),
+    el("span", { class: "vh" }, no ? "順番待ち" : "実行中"), no ? el("span", { class: "no" }, n(no)) : null,
+    el("span", null, coresText(r.cores)), el("span", null, memText(r.mem)),
+    r.docker === true ? [el("span", { class: "dk", title: "Docker を使う", "aria-hidden": "true" }, "D"), el("span", { class: "vh" }, "Docker")] : null,
+    el("span", null, dur(r.seconds)),
+    what && whatText(r) !== "—" ? el("span", { class: "what" }, whatText(r)) : null);
+}
+function setupQueue() {
+  const head = el("span", { class: "qtile__head" }), lines = el("span", { class: "qlines" }), held = el("span", { class: "qtile__held" });
+  queueTile = { head, lines, held };
+  $("tiles").append(el("button", { class: "tile qtile", type: "button", on: { click: queueDetail } }, head, lines, held));
+}
+function renderQueue() {
+  const { head, lines, held } = queueTile, { body, ok } = queue;
+  const running = body ? jobs(body.running) : [], waiting = body ? jobs(body.waiting) : [];
+  fill(head, el("span", { class: "tile__label" }, "重い処理 ›"),
+    [["実行中", running], ["順番待ち", waiting]].map(([label, rows]) => el("span", null, label, el("b", null, body ? n(rows.length) : "—"))));
+  held.textContent = body ? heldText(body.budgets) : ok === false ? "取得できません" : "";
+  // The lines take the height the neighbours leave: one column with the work's name, else two without it.
+  lines.replaceChildren();
+  const rows = Math.max(2, Math.floor((lines.clientHeight || 48) / 16)), total = running.length + waiting.length, two = total > rows;
+  // One cell goes to "+n件" when it overflows; the first waiting job keeps a cell, running jobs come first in the others.
+  const room = total > rows * 2 ? rows * 2 - 1 : total;
+  const runs = running.slice(0, room - Math.min(1, waiting.length)), waits = waiting.slice(0, room - runs.length);
+  if (two) lines.setAttribute("data-two", ""); else lines.removeAttribute("data-two");
+  lines.style.setProperty("--rows", String(rows));
+  fill(lines, runs.map((r) => queueLine(r, null, !two)), waits.map((r, i) => queueLine(r, i + 1, !two)),
+    room < total ? el("span", { class: "qline" }, `+${n(total - room)}件`) : null);
+}
+function jobRow(state, tone, r) {
+  return el("li", null, el("span", { class: "badge", "data-tone": tone }, state), el("span", { class: "grow" }, whatText(r)),
+    el("span", { class: "end" }, [KIND[r.kind] || "—", coresText(r.cores), memText(r.mem), r.docker === true ? "Docker" : null, dur(r.seconds)].filter(Boolean).join("・")));
+}
+function doneRow(r) {
+  const over = Array.isArray(r.over) ? r.over : [];
+  return el("li", null, el("span", { class: "badge", "data-tone": r.ok === false ? "danger" : r.ok === true ? "ok" : null }, r.ok === false ? "失敗" : r.ok === true ? "成功" : "—"),
+    el("span", { class: "grow" }, whatText(r)),
+    over.length ? el("span", { class: "badge", "data-tone": "warn" }, `予約より多い：${over.map((k) => k === "cpu" ? "CPU" : "メモリ").join("・")}`) : null,
+    el("span", { class: "end" }, `${KIND[r.kind] || "—"}・待ち ${dur(r.wait)}・実行 ${dur(r.run)}`),
+    el("span", { class: "muted num", style: "flex-basis:100%" }, `CPU 予約 ${coresText(r.cores)} → 実測 ${isNum(r.cpu) ? `${n(r.cpu, 1)}コア` : "—"} / メモリ 予約 ${memText(r.mem)} → 実測 ${isNum(r.peak) ? `${n(r.peak, 1)}GB` : "—"}`));
+}
+async function queueDetail() {
+  const { body } = queue, running = body ? jobs(body.running) : [], waiting = body ? jobs(body.waiting) : [];
+  const done = el("div", null, el("p", { class: "empty" }, "読み込み中…"));
+  const list = (rows, none) => rows.length ? el("ul", { class: "rows" }, rows) : el("p", { class: "empty" }, none);
+  openSheet("重い処理",
+    body ? [el("p", { class: "small muted num", style: "margin:0" }, `${heldText(body.budgets)}（${hms(body.at)}）`),
+      el("div", null, el("h4", null, `実行中（${n(running.length)}件）`), list(running.map((r) => jobRow("実行中", "ok", r)), "実行中の処理はありません。")),
+      el("div", null, el("h4", null, `順番待ち（${n(waiting.length)}件）`), list(waiting.map((r, i) => jobRow(`順番 ${n(i + 1)}`, "warn", r)), "待っている処理はありません。"))]
+      : el("p", { class: "empty" }, queue.ok === null ? "取得中です。" : "取得できません。"),
+    el("div", null, el("h4", null, "終わった処理（直近10件）"), done,
+      el("p", { class: "small muted", style: "margin:0" }, "CPU の実測は平均で、Docker の中を含みません。メモリの実測は最大です。5秒より短い処理の CPU は、予約より多くても印を付けません。")));
+  let rows = null;
+  try { const r = await get("/reservations/finished", 8000); if (Array.isArray(r)) rows = jobs(r); } catch {}
+  fill(done, rows ? list(rows.map(doneRow), "記録はありません。") : el("p", { class: "empty" }, "取得できません。"));
+}
 function setValue(node, text, unitText) { fill(node, text, unitText ? el("small", null, unitText) : null); }
 function renderLive() {
   const last = live[live.length - 1];
@@ -1656,15 +1760,16 @@ async function tickData() {
 fill($("global-range"),selector(null,"全体"));
 fill($("host-range"),selector("host","ホスト"));
 fill($("use-range"),selector("use","使い道"));
-setupTiles(); setupUnit(); renderData(); renderLive();
+setupTiles(); setupQueue(); setupUnit(); renderData(); renderLive();
 tickLive(); tickData();
-if (!document.hidden) tickAgents();
+if (!document.hidden) { tickAgents(); tickQueue(); }
 let resizeTimer = 0, lastW = innerWidth;
-addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (Math.abs(innerWidth - lastW) > 40) { lastW = innerWidth; renderData(); } }, 250); });
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (Math.abs(innerWidth - lastW) > 40) { lastW = innerWidth; renderData(); renderQueue(); } }, 250); });
 setInterval(() => { if (!document.hidden) tickLive(); }, 1000);
 setInterval(() => { if (!document.hidden) tickData(); }, 30000);
 setInterval(() => { if (!document.hidden) tickAgents(); }, 10000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickLive(); tickData(); tickAgents(); } });
+setInterval(() => { if (!document.hidden) tickQueue(); }, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickLive(); tickData(); tickAgents(); tickQueue(); } });
 })();
 </script>
 </body>
