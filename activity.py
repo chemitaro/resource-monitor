@@ -181,6 +181,7 @@ def agent_card(page, windows=None, now=None):
                 k: node.get(k)
                 for k in (
                     "name",
+                    "subtitle",
                     "status",
                     "vendor",
                     "model",

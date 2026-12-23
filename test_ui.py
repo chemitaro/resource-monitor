@@ -663,6 +663,23 @@ class SyntheticData(unittest.TestCase):
         r = render(self.base(), agents=[{"body": nokey}, {"body": self.agents_body()}], after=["click:0", "tick"], wait=120)
         self.assertEqual({x["title"]["expanded"] for x in r["orcaRows"]}, {"false"})
 
+    def test_agents_show_the_conversation_title_beside_orcas_name(self):
+        body = self.agents_body()
+        rows = body["rows"]
+        rows[0].update(name="Alpha", subtitle="Home", bot="Alpha")   # a bot's home
+        rows[1].update(name="Alpha", subtitle="another chat")        # a second chat of the same bot
+        rows[3].update(name="a task", subtitle="a task")             # the same text is not repeated
+        rows[4].update(subtitle="Home")                              # no name: still "no name"
+        rows[5].update(subtitle=None)                                # orca-web without the field
+        t = [x["text"] for x in render(self.base(), agents=[{"body": body}])["orcaRows"]]
+        self.assertTrue(t[0].startswith("完了AlphaHome配下 2/3"), t[0])
+        self.assertTrue(t[1].startswith("└作業中Alphaanother chat"), t[1])
+        self.assertTrue(t[3].startswith("許可待ちa taskbeta"), t[3])
+        self.assertTrue(t[4].startswith("入力待ち名前なしHome"), t[4])
+        self.assertTrue(t[5].startswith("└動作中tabless"), t[5])
+        self.assertIn(".orow__title .nm { flex: 0 1 auto;", PAGE)
+        self.assertIn(".orow__title .sub, .orow__title .proj { flex: 0 99999 auto;", PAGE)
+
     def test_agents_phone_keeps_model_and_effort_and_hides_project(self):
         css = PAGE[PAGE.index("/* Phone: two lines."):]
         css = css[:css.index("\n}\n") + 3]
