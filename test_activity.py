@@ -170,6 +170,10 @@ class Activity(unittest.TestCase):
             self.assertEqual(rows[1]["depth"], 1)
             self.assertEqual(rows[1]["more"], 1)
             self.assertNotIn("chat:agent-session:", str(stats))
+            # The conversation title passes through; an orca-web without it still works.
+            self.assertIsNone(rows[0]["subtitle"])
+            root["subtitle"] = "Home"
+            self.assertEqual(activity.agent_card(page)["rows"][0]["subtitle"], "Home")
             page["items"] = []
             self.assertEqual(activity.agent_card(page)["running"], 0)
             page["stale"] = True

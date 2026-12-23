@@ -254,10 +254,12 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px max(var(--ds-gutter), en
 @media (prefers-reduced-motion: reduce) { .omark[data-st="working"]::after { animation: none; } }
 .omark .badge-ico { position: absolute; right: -5px; bottom: -4px; width: 12px; height: 12px; padding: 1px; border-radius: 50%; background: var(--ds-surface); color: var(--st); box-shadow: 0 0 0 1px var(--st-line); }
 .ost { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--st-bg); color: var(--st-ink); white-space: nowrap; }
-.orow__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; margin: 0; padding: 0; border: 0; background: none; color: inherit; font-family: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+/* On a narrow row the small text gives way first, the name last. */
+.orow__title { display: flex; align-items: baseline; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; margin: 0; padding: 0; border: 0; background: none; color: inherit; font-family: inherit; line-height: inherit; text-align: left; cursor: pointer; }
 .orow__title:hover { text-decoration: underline; text-decoration-color: var(--ds-faint); }
-.orow__title .proj { color: var(--ds-faint); font-size: 11px; margin-left: 6px; }
-.orow__title .kids { font-size: 11px; color: var(--ds-text-2); background: var(--ds-surface-2); border-radius: 4px; padding: 0 5px; margin-left: 4px; }
+.orow__title .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.orow__title .sub, .orow__title .proj { flex: 0 99999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ds-faint); font-size: 11px; margin-left: 6px; }
+.orow__title .kids { flex: none; font-size: 11px; color: var(--ds-text-2); background: var(--ds-surface-2); border-radius: 4px; padding: 0 5px; margin-left: 4px; }
 .orow__facts { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--ds-muted); font-family: var(--ds-font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .orow__facts .use { color: var(--ds-text-2); }
 .omore { display: grid; grid-template-columns: calc(min(var(--d, 0), 6) * 14px + 22px) auto; gap: 0 6px; padding: 0 2px 4px; font-size: 11px; color: var(--ds-muted); }
@@ -1366,11 +1368,14 @@ function orcaRow(r) {
   const st = stKey(r.status), key = rowKey(r), id = `odet-${++detailSeq}`;
   const kids = isNum(r.total) && r.total > 0 ? `配下 ${isNum(r.working) ? n(r.working) : "—"}/${n(r.total)}` : null;
   let open = !!key && openKeys.has(key);
+  // The name is orca-web's (Orca's own); the conversation title follows only when it differs, else the project as before.
+  const name = typeof r.name === "string" && r.name ? r.name : "名前なし";
+  const sub = typeof r.subtitle === "string" && r.subtitle && r.subtitle !== name ? r.subtitle : null;
   const panel = orcaDetails(r, id);
   if (!open) panel.setAttribute("hidden", "");
-  const title = el("button", { class: "orow__title", type: "button", "aria-expanded": String(open), "aria-controls": id, "data-key": key },
-    typeof r.name === "string" && r.name ? r.name : "名前なし",
-    depth === 0 && r.project ? el("small", { class: "proj" }, String(r.project)) : null,
+  const title = el("button", { class: "orow__title", type: "button", "aria-expanded": String(open), "aria-controls": id, "data-key": key, title: sub ? `${name}（${sub}）` : null },
+    el("span", { class: "nm" }, name),
+    sub ? el("small", { class: "sub" }, sub) : depth === 0 && r.project ? el("small", { class: "proj" }, String(r.project)) : null,
     kids ? el("span", { class: "kids" }, kids) : null);
   // A native button: click, tap, Enter and Space all toggle.
   title.addEventListener("click", () => {
