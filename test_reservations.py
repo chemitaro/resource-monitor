@@ -118,6 +118,18 @@ class FakeCommand(unittest.TestCase):
         with jobcpu._lock:
             self.assertIsNotNone(self.status())
 
+    def test_finished_skips_not_started_before_counting(self):
+        state = self.root / "state"
+        state.mkdir()
+        rows = [
+            {"repository": "older"},
+            {"repository": "legacy", "exit_code": 0},
+            {"repository": "failed", "outcome": "finished", "exit_code": 1},
+            {"repository": "timeout", "outcome": "not_started", "exit_code": 75},
+        ]
+        (state / "runs.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertEqual([job["repository"] for job in r.finished(limit=2)], ["failed", "legacy"])
+
     def test_finished(self):
         self.assertIsNone(r.finished())
         state = self.root / "state"

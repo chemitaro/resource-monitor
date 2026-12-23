@@ -120,7 +120,7 @@ def finished(limit=10):
             job = json.loads(line)
         except ValueError:
             continue
-        if isinstance(job, dict):
+        if isinstance(job, dict) and job.get("outcome") != "not_started":
             rows.append(ended(job))
         if len(rows) == limit:
             break
