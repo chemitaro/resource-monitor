@@ -326,6 +326,17 @@ def serve(host):
                     # Let the visible page retain its last successful observation time.
                     return self.send_error(503)
                 body = json.dumps(card, ensure_ascii=False).encode()
+            elif self.path in ("/reservations", "/reservations/finished"):
+                import reservations
+
+                reply = (
+                    reservations.read()
+                    if self.path == "/reservations"
+                    else reservations.finished()
+                )
+                if reply is None:
+                    return self.send_error(503)
+                body = json.dumps(reply, ensure_ascii=False).encode()
             elif self.path == "/data":
                 body, encoding = data_body(
                     state, self.headers.get("Accept-Encoding", "")
