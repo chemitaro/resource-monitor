@@ -51,6 +51,19 @@ class Test(unittest.TestCase):
         self.assertEqual(leverage(2400, 260), 40)
         self.assertIsNone(leverage(None, 260))
 
+    def test_claude_56_cost_per_million_tokens(self):
+        from usage import price
+
+        for model, expected in (
+            ("claude-opus-5-6", (4, 0.2, 5, 8, 20)),
+            ("claude-sonnet-5-6", (2, 0.1, 2.5, 4, 10)),
+        ):
+            for index, rate in enumerate(expected):
+                with self.subTest(model=model, index=index):
+                    counts = [0] * 5
+                    counts[index] = 1_000_000
+                    self.assertEqual(price(model, *counts), rate)
+
     def test_replay_partial_and_private(self):
         import tempfile, usage, json
         from pathlib import Path
