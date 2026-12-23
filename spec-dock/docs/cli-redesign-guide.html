@@ -27,7 +27,7 @@
 <a href="#walkthrough"><span>07</span>通常操作の流れ</a>
 <a href="#failure"><span>08</span>途中失敗を正直に扱う</a>
 <a href="#migration"><span>09</span>導入・移行・静的資産更新</a>
-<a href="#catalog"><span>10</span>全87コマンドを確認する</a>
+<a href="#catalog"><span>10</span>全91コマンドを確認する</a>
 <a href="#safety"><span>11</span>この方式が保証する範囲</a>
 <a href="#sources"><span>12</span>詳細へ進む</a></nav>
 <main><details class="mobile-nav"><summary>目次を開く</summary><nav aria-label="モバイル目次"><a href="#overview"><span>01</span>まず理解すること</a>
@@ -39,7 +39,7 @@
 <a href="#walkthrough"><span>07</span>通常操作の流れ</a>
 <a href="#failure"><span>08</span>途中失敗を正直に扱う</a>
 <a href="#migration"><span>09</span>導入・移行・静的資産更新</a>
-<a href="#catalog"><span>10</span>全87コマンドを確認する</a>
+<a href="#catalog"><span>10</span>全91コマンドを確認する</a>
 <a href="#safety"><span>11</span>この方式が保証する範囲</a>
 <a href="#sources"><span>12</span>詳細へ進む</a></nav></details>
 <section id="overview" aria-labelledby="overview-title"><div class="section-label">01</div><h2 id="overview-title">まず理解すること</h2><p class="intro">SpecDockは、GitHub Issueに結び付いた仕様をInitiative・Epic・Issueの三階層で扱うCLIです。実行プログラムは通常のPython packageとしてworktree外に導入し、各作業場には仕様と最小限の作業記録を置きます。</p>
@@ -122,8 +122,8 @@ spec-dock installation show --target /absolute/project --json</code></pre>
 <p>uninstallは正確な対象とtool資産削除の明示許可がある場合だけ使います。既知static filesを保全して削除し、workspace、ignore規則、仕様、Artifact、Workbench、直接記録、未知file、directoryを残します。版4でない宣言と未知protocolは適用対象にしません。</p>
 <p>詳しい条件は<a href="migration.md">導入・移行・保全</a>で確認できます。旧engineの実行、Git controlの更新、journal replay、全worktree一括書換えを移行手順に戻しません。</p>
 </section>
-<section id="catalog" aria-labelledby="catalog-title"><div class="section-label">10</div><h2 id="catalog-title">全87コマンドを確認する</h2><p>SpecDock 0.5.0 は宣言の版4（canonical モード。仕様の構造を GitHub Issue に、中身を <code>spec-dock/canonical</code> ブランチに置く形）だけを扱います。版3の宣言では、<code>canonical check</code> と <code>canonical unregister</code> を除き、宣言を必要とするコマンドは <code>CANONICAL_NOT_MIGRATED</code> で止まります。C43〜C50 と C74 は canonical のカタログと同期のコマンドです。使い方、ツールの設定の1行、エラーと次の1手は<a href="canonical.md">canonical モードの使い方</a>にあります。</p><p><code>--project ABS</code>は正確なworktree root、<code>--json</code>は<code>specdock.cli/v2</code>のenvelopeです。必要な変更確認は<code>--yes</code>、保全先は新しい<code>--backup-dir ABS</code>で指定します。optional表記でもapplyで必須になる条件があるため、現在helpと結果を読みます。</p>
-<div class="table-scroll wide" tabindex="0" aria-label="全87コマンド。左右にスクロールできます。"><table><thead><tr><th scope="col">ID</th><th scope="col">コマンド</th><th scope="col">引数・固有option</th><th scope="col">対象と効果</th><th scope="col">副作用</th></tr></thead><tbody><tr><td>C01</td><td><code>scope create initiative</code></td><td><code>--backend github --title TITLE --assurance LEVEL --assurance-reason TEXT</code></td><td>GitHubで番号を発行してInitiativeを作り、<code>templates/cue/initiative/</code>からカタログに置きます。</td><td>GitHub作成、カタログのScope</td></tr>
+<section id="catalog" aria-labelledby="catalog-title"><div class="section-label">10</div><h2 id="catalog-title">全91コマンドを確認する</h2><p>SpecDock 0.5.0 は宣言の版4（canonical モード。仕様の構造を GitHub Issue に、中身を <code>spec-dock/canonical</code> ブランチに置く形）だけを扱います。版3の宣言では、<code>canonical check</code> と <code>canonical unregister</code> を除き、宣言を必要とするコマンドは <code>CANONICAL_NOT_MIGRATED</code> で止まります。C43〜C50 と C74 は canonical のカタログと同期のコマンドです。使い方、ツールの設定の1行、エラーと次の1手は<a href="canonical.md">canonical モードの使い方</a>にあります。</p><p><code>--project ABS</code>は正確なworktree root、<code>--json</code>は<code>specdock.cli/v2</code>のenvelopeです。必要な変更確認は<code>--yes</code>、保全先は新しい<code>--backup-dir ABS</code>で指定します。optional表記でもapplyで必須になる条件があるため、現在helpと結果を読みます。</p>
+<div class="table-scroll wide" tabindex="0" aria-label="全91コマンド。左右にスクロールできます。"><table><thead><tr><th scope="col">ID</th><th scope="col">コマンド</th><th scope="col">引数・固有option</th><th scope="col">対象と効果</th><th scope="col">副作用</th></tr></thead><tbody><tr><td>C01</td><td><code>scope create initiative</code></td><td><code>--backend github --title TITLE --assurance LEVEL --assurance-reason TEXT</code></td><td>GitHubで番号を発行してInitiativeを作り、<code>templates/cue/initiative/</code>からカタログに置きます。</td><td>GitHub作成、カタログのScope</td></tr>
 <tr><td>C02</td><td><code>scope create epic</code></td><td><code>--backend github --parent TARGET --title TITLE --assurance LEVEL --assurance-reason TEXT</code></td><td>明示したInitiativeの下にEpicを作ります。</td><td>GitHub作成、カタログのScope</td></tr>
 <tr><td>C03</td><td><code>scope create issue</code></td><td><code>--backend github --parent TARGET --title TITLE --assurance LEVEL --assurance-reason TEXT</code></td><td>明示したEpicの下にIssueを作ります。</td><td>GitHub作成、カタログのScope</td></tr>
 <tr><td>C04</td><td><code>scope import github initiative</code></td><td><code>GITHUB_REF --title TITLE [--github-repo OWNER/REPO] --assurance LEVEL --assurance-reason TEXT</code>（<code>--title</code>は使わずGitHubの題名で進めます）</td><td>既存Issueを確認してInitiativeへ取り込みます（足りない種類のラベル、親子、カタログのディレクトリだけを足します）。</td><td>GitHubのラベル・親子、カタログのScope</td></tr>
@@ -210,6 +210,10 @@ spec-dock installation show --target /absolute/project --json</code></pre>
 <tr><td>C85</td><td><code>work pause</code></td><td><code>ID --yes</code></td><td>他のPCで作業中でないことを確認し、完了させずに作業中の印と一致する選択を解除します。選択が空でも使えます。</td><td>GitHub ラベル、選択、active link</td></tr>
 <tr><td>C86</td><td><code>todo collect</code></td><td><code>ID [--expect-revision HEX]</code></td><td>親の最新回答を回収し、反映後の完了に使う回収 ID を返します。</td><td>カタログの<code>todos/</code></td></tr>
 <tr><td>C87</td><td><code>dashboard sender</code></td><td><code>--set HANDLE | --clear</code></td><td>Dashboard の回答を担当に Orca で知らせる専用の送信元を設定・解除します。未設定なら回答だけを保存し、送りません。</td><td>状態の置き場の<code>dashboard/orca-sender.json</code></td></tr>
+<tr><td>C88</td><td><code>todo summary create</code></td><td><code>--title TITLE --purpose TEXT [--entry NUMBER=REF]... [--by WHO] [--role ROLE]</code></td><td>まとめを作ります。</td><td>summaries/</td></tr>
+<tr><td>C89</td><td><code>todo summary edit</code></td><td><code>ID [--title TITLE] [--purpose TEXT] [--add NUMBER=REF]... [--remove REF]... [--move NUMBER=REF]... [--by WHO] [--role ROLE]</code></td><td>項目を追加・削除・移動します。</td><td>summaries/</td></tr>
+<tr><td>C90</td><td><code>todo summary list</code></td><td><code></code></td><td>まとめを一覧にします。</td><td>summaries/</td></tr>
+<tr><td>C91</td><td><code>todo summary show</code></td><td><code>ID</code></td><td>残りと次の項目を示します。</td><td>summaries/</td></tr>
 </tbody></table></div>
 <p>worktree createはroot/NAMEとworktree/NAME branchを作ります。project-owned <code>make init</code>はbootstrapで別に一回実行します。Scopeの<code>.workbench</code>はカタログの中にあり、どのworktreeからも同じものが見えます。worktree removeはnative Gitのguardを守り、branchを残します。</p>
 </section>

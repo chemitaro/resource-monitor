@@ -5,11 +5,12 @@
    1. VERSION に派生を示す "+specdock.N" を付ける。
    2. 元の ds-preflight（テーマと文字の大きさ）と UD フォントの <link> を、このファイルの読み込みの直後に行う。
    3. marked を、このファイルと同じ場所の vendor/marked.umd.js から読む。
-   4. PlantUML と highlight.js を、<meta name="ds-vendor-base"> が示す手元の場所、CDN の順に試して読む。 */
+   4. PlantUML と highlight.js を、<meta name="ds-vendor-base"> が示す手元の場所、CDN の順に試して読む。
+   5. コードの枠とコピーを、このファイルと同じ場所の code-block.js から読む（人のタスクの本文と共通）。 */
 (() => {
   "use strict";
 
-  const VERSION = "1.0.0+specdock.1";
+  const VERSION = "1.0.0+specdock.2";
   const PLANTUML_VERSION = "1.2026.6";
   const HLJS_VERSION = "11.11.1";
   const VENDOR = {
@@ -410,13 +411,6 @@
     return `<div class="ds-table__scroll" tabindex="0"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
-  const LANG_LABELS = {
-    ts: "TypeScript", typescript: "TypeScript", tsx: "TSX", js: "JavaScript", javascript: "JavaScript", jsx: "JSX",
-    py: "Python", python: "Python", sh: "Shell", bash: "Bash", zsh: "Zsh", shell: "Shell", console: "Console",
-    json: "JSON", yaml: "YAML", yml: "YAML", sql: "SQL", diff: "Diff", html: "HTML", css: "CSS", go: "Go",
-    rust: "Rust", java: "Java", kotlin: "Kotlin", swift: "Swift", md: "Markdown", markdown: "Markdown", toml: "TOML",
-    plantuml: "PlantUML", text: "テキスト", txt: "テキスト"
-  };
   function parseRanges(text) {
     const set = new Set();
     for (const part of String(text || "").split(",")) {
@@ -438,38 +432,16 @@
     return { language, attrs: parsed.attrs, flags: parsed.flags, hl: parseRanges(hl) };
   }
   const parsePins = text => new Map(String(text || "").split(",").filter(Boolean).map(p => p.split(":").map(Number)));
-  function lineSpans(lineHtmls, rawLines, language, hl, pins = null) {
-    return lineHtmls.map((h, i) => {
-      const cls = ["ds-line"];
-      if (hl.has(i + 1)) cls.push("is-hl");
-      if (language === "diff") {
-        const c = rawLines[i]?.[0];
-        if (c === "+") cls.push("is-add");
-        else if (c === "-") cls.push("is-del");
-      }
-      const pin = pins?.get(i + 1);
-      if (pin) cls.push("has-pin");
-      return `<span class="${cls.join(" ")}"${pin ? ` data-line-pin="${pin}"` : ""}>${h}${pin ? `<button type="button" class="ds-pin" data-pin="${pin}" aria-label="解説${pin}を見る">${pin}</button>` : ""}</span>`;
-    }).join("");
-  }
+  /* コードの枠とコピーは code-block.js（人のタスクの本文と共通）。起動の前に読み終える */
+  const codeBlockHTML = (text, info, pins) => window.DSCode.html(text, info, pins);
+  const lineSpans = (...args) => window.DSCode.lineSpans(...args);
+  const copyText = text => window.DSCode.copyText(text);
+  const flashCopied = button => window.DSCode.flashCopied(button);
   function renderCodeBlock({ text, lang }) {
     const info = parseInfo(lang);
     if (info.language === "plantuml" || info.language === "puml") return renderDiagram(text, info.attrs);
     return codeBlockHTML(text, info);
   }
-  function codeBlockHTML(text, info, pins = null) {
-    const rawLines = text.split("\n");
-    const title = info.attrs.title || info.attrs.file || "";
-    const ln = info.flags.has("ln") || info.attrs.ln === "true";
-    const label = LANG_LABELS[info.language] || info.language || "テキスト";
-    const pinAttr = pins?.size ? ` data-pins="${[...pins].map(([line, n]) => `${line}:${n}`).join(",")}"` : "";
-    return `<div class="ds-bleed"><figure class="ds-code ds-bleed__inner" data-lang="${esc(info.language)}" data-ln="${ln}" data-hl="${[...info.hl].join(",")}"${pinAttr} data-ds-hydrate="code">` +
-      `<figcaption class="ds-code__bar">${title ? `<span class="ds-code__title">${icon("file")}${esc(title)}</span>` : ""}<span class="ds-code__lang">${esc(label)}</span>` +
-      `<button class="ds-code__copy" type="button" aria-label="コードをコピーする">${icon("copy")}<span>コピー</span></button></figcaption>` +
-      `<pre tabindex="0"><code>${lineSpans(rawLines.map(esc), rawLines, info.language, info.hl, pins)}</code></pre>` +
-      `<template class="ds-code__raw">${esc(text)}</template></figure></div>`;
-  }
-
   function renderDiagram(source, attrs) {
     const key = attrs.id ? attrs.id : `diagram-${diagrams.length + 1}`;
     const id = slugify(key, "fig-");
@@ -1122,35 +1094,7 @@
     });
   });
 
-  async function copyText(text) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      const area = document.createElement("textarea");
-      area.value = text;
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.append(area);
-      area.select();
-      const ok = document.execCommand("copy");
-      area.remove();
-      return ok;
-    }
-  }
-  function flashCopied(button) {
-    const label = button.querySelector("span");
-    const before = label?.textContent;
-    button.dataset.copied = "true";
-    if (label) label.textContent = "コピーしました";
-    setTimeout(() => { button.dataset.copied = "false"; if (label) label.textContent = before; }, 1600);
-  }
-  DS.hydrate("code", fig => {
-    fig.querySelector(".ds-code__copy")?.addEventListener("click", async e => {
-      const raw = fig.querySelector(".ds-code__raw").content.textContent;
-      if (await copyText(raw)) flashCopied(e.currentTarget);
-    });
-  });
+  DS.hydrate("code", fig => window.DSCode.hydrate(fig));
 
   DS.hydrate("checklist", box => {
     const inputs = [...box.querySelectorAll("input[type=checkbox]")];
@@ -2604,6 +2548,7 @@
     if (window.marked) return Promise.resolve();
     return loadScript(new URL("vendor/marked.umd.js", SELF_URL).href);
   }
+  const loadCodeBlock = () => (window.DSCode ? Promise.resolve() : loadScript(new URL("code-block.js", SELF_URL).href));
   function showFatal(message) {
     state.error = message;
     const box = document.createElement("main");
@@ -2614,12 +2559,20 @@
     document.body.append(box);
   }
   const markedReady = loadMarked();
+  const codeBlockReady = loadCodeBlock();
+  codeBlockReady.catch(() => {}); // start() が知らせる
   async function start() {
     try {
       await markedReady;
       if (!window.marked) throw new Error("vendor/marked.umd.js に marked がありません。");
     } catch (error) {
       showFatal(`デザインシステムの部品（vendor/marked.umd.js）を読み込めませんでした。${error.message}`);
+      return;
+    }
+    try {
+      await codeBlockReady;
+    } catch (error) {
+      showFatal(`デザインシステムの部品（code-block.js）を読み込めませんでした。${error.message}`);
       return;
     }
     boot();

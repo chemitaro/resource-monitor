@@ -4,6 +4,33 @@
 
 `todo` のコマンドは GitHub に要求を送らず、Scope の状態、依存、`work start` の判定を変えません。登録は、カタログへのリンクがあるチェックアウト（`spec-dock canonical link` の後）から行います。
 
+## まとめと作業の手順
+
+個別に回答・完了するタスクを、リポジトリをまたいで順番に並べる。まとめ自体には回答や期限を記録しない。
+
+### 保存と互換性
+
+カタログ直下の `summaries/s-xxxx.json` に保存する。ID はファイル名で、内容は次の形とする。
+
+```json
+{"title":"公開の準備","purpose":"公開前の確認を順に進める。","entries":[{"number":1,"repo":"github.com/example/project","id":"t-2345"}]}
+```
+
+既存の `todos/` から分離し、0.9.23・0.9.24 のタスク走査と保存に影響させない。既存の checklist と子は引き続き操作できる。新規の手順は本文の `:::steps` に書く。
+
+### CLI
+
+- `todo summary create --title TITLE --purpose TEXT --entry 1=t-2345 --by agent --role worker --json`
+- `todo summary edit ID` は題名・目的の変更、`--add 2=github.com/example/project#t-3456`、`--remove t-2345`、`--move 1=t-3456` に対応する。書き込みの本人・役割指定は作成と共通。
+- `todo summary show ID` と `todo summary list` は読み取り専用で `--json` に対応する。
+- 同番号は並行可能。所属先は最大一つ、まとめの入れ子は一段まで。登録済みの読めるカタログを追加時と `todo check` で検査する。
+
+### Dashboard 向けの読み取り契約
+
+まとめは保存項目と `repo`、`id`、`next`（未完の最小番号の参照配列）、`remaining`、`total`（直接の項目数）、`due`（未完の最短期限、なければ null）、`closed` を返す。各項目の `status` は open、done、cancelled、unknown。読めない参照は remaining に含めて closed を妨げ、unknown 配列に分ける。next は読める未完項目だけから選び、子のまとめはそのまま示す。子の次のタスクは子で見る。canonical 保存は summaries/ もコミット・push し、復元・競合コピーの対象にする。空のまとめは閉じない。
+
+タスクの derived 内の `display_group` は「決める」「確認」「作業」。旧形式は `legacy_checklist` で区別する。`list_group` は「今日まで・仕事が止まっている」「今週」「急がない」の順。日本時間で今日までの期限か開いた Scope を止めるものを先頭にし、今日から6日後までを次に置く。
+
 ## 使い方
 
 `todo add`・`update`・`done`・`snooze`・`cancel`・`reopen` の `--by` は操作した者を示します。依頼先が本人でも、エージェントは端末や子・一括操作でも毎回 `--by agent` を付けます。人が省略できるのは標準入力が端末で、`--json`、`--non-interactive`、`--yes`（`-y`）をどれも使わないときだけです。`--dry-run` でも同じです。省略できない場合は `TODO_INVALID`（終了2）で保存せずに止まります。
@@ -23,11 +50,10 @@ spec-dock todo add --by agent --role worker --kind decide \
   --option a=JSON --option b=YAML --recommend a --reason "既存の記録と同じ" \
   --reply-to "この会話か iss-00551 の PR" --effort 10m --blocks iss-00551
 
-# 1回の会話で終わらない複数の項目は、束とサブタスクで登録する
-spec-dock todo add --by agent --role coordinator --kind checklist --title "リリース前の確認" \
-  --body "出す項目と、答えを受ける場所" --reply-to "この会話" --effort 30m --item "鍵の更新" --item "請求先の確認"
+# 本人が別々に動く場合はタスクを分け、まとめに並べる
+spec-dock todo summary create --by agent --role coordinator --title "公開準備" --purpose "公開前に確認する。" --entry 1=t-2345
 
-spec-dock todo list                 # 開いたタスク（期限切れ、近いもの、止めているもの、…の順）
+spec-dock todo list                 # 開いたタスク（今日まで・仕事が止まっている、今週、急がないの順）
 spec-dock todo show t-7k3m          # 1件と、サブタスクの残り
 spec-dock todo done t-7k3m --by agent --choice a --record docs/decisions/x.md   # 画面の回答歴がない親を、会話などで受けた答えで閉じる
 spec-dock todo done t-7k3m.1 --by agent --record https://example.com/thread/1   # サブタスクを閉じる
@@ -36,7 +62,7 @@ spec-dock todo cancel t-7k3m --by agent --reason "不要になった"
 spec-dock todo reopen t-7k3m --by agent
 ```
 
-- 種類（`--kind`）は `decide`（選ぶ）、`check`（確かめる）、`operate`（操作する）、`act`（期限のある行為）、`todo`（そのほか。人が登録するものだけで、`--by agent --kind todo` は `TODO_INVALID`）、`checklist`（会話の束）です。エージェントが選ぶのは `decide`、`check`、`operate`、`act`、`checklist` です。
+- 種類（`--kind`）は `decide`（選ぶ）、`check`（確かめる）、`operate`（操作する）、`act`（期限のある行為）、`todo`（そのほか。人が登録するものだけで、`--by agent --kind todo` は `TODO_INVALID`）です。エージェントが選ぶのは `decide`、`check`、`operate`、`act` です。
 - 人もエージェントも `decide` には空白でない本文（`--body` または `--body-file`）、異なるキーの `--option KEY=TEXT` 2件以上、その中の `--recommend KEY` と空白でない理由 `--reason TEXT` が必要です。本文には決めること、背景と根拠、各案の影響、分析と推奨理由、止まる仕事と続ける仕事、期限と回答後の担当・行動を書きます。
 - `todo update` で親の種類・本文・選択肢・推奨を指定すると、同じ値でも更新後が `decide` なら判断材料をすべて検査します。未指定欄は保持し、選択肢の指定は全置換です。推奨キーと理由は一緒に指定します。題名や期限だけの変更は対象外です。
 - 親の種類だけを変えると選択肢と推奨は残ります。判断を確認に変えて両方を外す例は `spec-dock todo update ID --kind check --clear-options --by agent` です。`--clear-recommendation` は選択肢を残し、推奨キーと理由だけを外します。更新後が `decide` の場合や、解決時の選択を失う場合は解除できません。回答が未回収の間は更新できず、回収後は選択肢と推奨の値を変えられません。
@@ -68,6 +94,8 @@ spec-dock todo reopen t-7k3m --by agent
 | `steps` | 手順 | 中に番号付きのリスト1個。項目は `**題** — 説明`。`horizontal` で横に並べる |
 | `flow` | 流れ | 中にリスト1個。項目は `**題** — 説明` |
 | `sources` | 出典 | 中にリスト1個 |
+
+人に実行してもらうコマンドは、1つずつ、それだけの `sh` のコードフェンスに書きます。文や表の中には書きません。Dashboard はコードの枠ごとにコピーのボタンを付け、押すとその枠の中身だけを写します。
 
 次の最小例を写して、題と中身を自分の値に置き換えます。
 
@@ -239,7 +267,7 @@ spec-dock todo add --by agent --role coordinator --kind decide \
 
 ### 本人の答え方
 
-- 答えるのは Dashboard の親の単独の詳細画面（`/r/<host>/<owner>/<name>/todos/<親 ID>`）だけです。種類（`decide` 以外も）と登録者（人もエージェントも）を問いません。束（`checklist`）は親で答え、サブタスクの画面からは親の詳細へ案内します。
+- 答えるのは Dashboard の親の単独の詳細画面（`/r/<host>/<owner>/<name>/todos/<親 ID>`）だけです。種類（`decide` 以外も）と登録者（人もエージェントも）を問いません。旧形式の束（`checklist`）は親で答え、サブタスクの画面からは親の詳細へ案内します。
 - 自由文で答えます。選択肢の札は入力の補助です。Enter は改行で、送るのはボタンを押したときだけです。
 - 担当が回収する前は、最新の答えを訂正できます。回収の後は追記になり、前の答えは履歴に残ります。
 - 埋め込み（`?embed=1` や枠の中）の画面は見るだけで、親の詳細を別のタブで開いて答えます。
@@ -293,7 +321,7 @@ spec-dock todo list --repository owner/name
 spec-dock todo show owner/name/t-7k3m
 ```
 
-- 並びは、期限切れ、期限の近いもの、止めているもの、あとで、延期中、閉じたものの順で、リポジトリをまたいで1つです。
+- 並びは、今日まで・仕事が止まっている、今週、急がないの順で、リポジトリをまたいで1つです。
 - 行ごとの `status` は `ok`、`unreadable`（カタログか `todos/` が読めない。次の1手は、そのリポジトリのmainのチェックアウトでの `spec-dock canonical link`）、`duplicate`（同じリポジトリの2つ目のクローン）です。読めない行があっても、ほかのリポジトリの分は返ります。
 - 集まるのはこのPCの登録簿に載ったカタログだけです。`canonical link --no-schedule` でリンクしたカタログは入りません。
 - `spec-dock dashboard summary` の `todos` に、そのリポジトリの開いている数、止めている数、期限切れの数が出ます。
