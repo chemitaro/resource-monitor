@@ -17,6 +17,9 @@ RATES = {
     "gpt-6.2-astra": (8, 0.4, None, None, 40),
     "gpt-6.2-sol": (2, 0.1, None, None, 10),
     "gpt-6-luna": (0.1, None, None, None, 0.5),
+    # USD per MTok: https://platform.claude.com/docs/en/about-claude/pricing
+    "claude-opus-5-6": (4, 0.2, 5, 8, 20),
+    "claude-sonnet-5-6": (2, 0.1, 2.5, 4, 10),
     "claude-opus-5-5": (4, 0.2, 5, 8, 20),
     "claude-sonnet-5-5": (2, 0.1, 2.5, 4, 10),
     "claude-fable-5-2": (8, 0.2, 10, 16, 40),
