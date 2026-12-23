@@ -4,7 +4,7 @@ SpecDockは通常のPython packageとしてworktree外へ導入した `spec-dock
 
 ## Current
 
-- [全87 leafのCLI参照](reference_cli.md)
+- [全91 leafのCLI参照](reference_cli.md)
 - [canonical モードの使い方（仕様をGitHub Issueと `spec-dock/canonical` ブランチに置く形）](canonical.md)
 - [人のタスク（`spec-dock todo`）の使い方](todo.md)
 - [日本語の人間向け説明HTML（オフライン）](cli-redesign-guide.html)
