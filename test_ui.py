@@ -828,6 +828,20 @@ class SyntheticData(unittest.TestCase):
         self.assertEqual(end[0], ["失敗", "fix-a", "予約より多い：CPU・メモリ", "ふつう・待ち 4秒・実行 1分", "CPU 予約 2コア → 実測 2.6コア / メモリ 予約 3GB → 実測 3.4GB"])
         self.assertEqual(end[1], ["成功", "fix-b", "ふつう・待ち —・実行 —", "CPU 予約 2コア → 実測 — / メモリ 予約 — → 実測 —"])
 
+    def test_heavy_command_is_one_text_line_in_the_sheet_only(self):
+        body = self.heavy(1, 2)
+        full = "env A_TOKEN=*** /opt/bin/python -m pytest <b>x</b>"
+        body["running"][0].update(command=full, short="python -m pytest <b>x</b>")
+        body["waiting"][0].update(command="make a", short="make a")
+        done = [dict(repository="fix-a", ok=True, over=[], command="make b", short="make b"), dict(repository="old", ok=True, over=[])]
+        plain = render(self.base(), reservations=self.heavy(1, 2))["queue"]
+        q = render(self.base(), reservations=body, finished=done, after=["queue"], wait=80)["queue"]
+        self.assertEqual(q["lines"], plain["lines"])  # the card stays as it was
+        run, wait, end = q["rows"]
+        self.assertEqual(run[0][3:], ["python -m pytest <b>x</b>"])
+        self.assertEqual([len(x) for x in wait], [4, 3])  # no placeholder without a command
+        self.assertEqual((end[0][3], len(end[0]), len(end[1])), ("make b", 5, 4))
+
     # ---------- merged PRs ----------
     def pr_data(self, count, linked=True, failed=None, usage=True):
         t = time.time()

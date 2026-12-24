@@ -65,7 +65,7 @@ class FakeCommand(unittest.TestCase):
         )
         self.assertEqual([x["docker"] for x in d["running"]], [False, True])
         self.assertEqual([x["worktree"] for x in d["waiting"]], ["task-0", "task-1", "task-2"])
-        self.assertEqual(d["waiting"][0], dict(repository="sample-app", worktree="task-0", kind="gate", cores=4, mem=5.0, docker=False, seconds=60.5))
+        self.assertEqual(d["waiting"][0], dict(repository="sample-app", worktree="task-0", kind="gate", cores=4, mem=5.0, docker=False, seconds=60.5, command=None, short=None))
 
     def test_more_than_five_rows_are_all_returned(self):
         self.assertEqual(len(self.status([], [job("wait_seconds") for _ in range(9)])["waiting"]), 9)
@@ -86,6 +86,29 @@ class FakeCommand(unittest.TestCase):
         d = self.status([job("held_seconds", folder="/private/place", repository="/private/place")], holder=holder)
         for text in ("private", "secret-command", "77123", "pid"):
             self.assertNotIn(text, json.dumps(d))
+
+    def test_masked_command_of_each_job(self):
+        text = "env A_TOKEN=*** /opt/tools/.venv/bin/python -m pytest '/作業/日本語 名'"
+        d = self.status([job("held_seconds", command=text)], [job("wait_seconds"), job("wait_seconds", command=7)])
+        self.assertEqual((d["running"][0]["command"], d["running"][0]["short"]), (text, "python -m pytest '/作業/日本語 名'"))
+        self.assertEqual([(x["command"], x["short"]) for x in d["waiting"]], [(None, None)] * 2)
+        self.assertEqual(r.ended({"command": text})["command"], text)
+        self.assertIsNone(r.ended({})["command"])
+        self.assertEqual(len(r.command("x" * 5000)["command"]), 1000)
+
+    def test_short_form_starts_with_the_program(self):
+        for text, want in (
+            ("make test SCOPE=***", "make test SCOPE=***"),
+            ("/usr/bin/env -i -u X A=*** 'B=*** c' --chdir /x uv run pytest", "uv run pytest"),
+            ("A=*** B=*** ./run.sh /long/argument", "./run.sh /long/argument"),
+            ("'/作業 場/bin/python3' x.py", "python3 x.py"),
+            ("sh -c 'cd x\n  make'", "sh -c 'cd x make'"),
+            ("env A=***", "env A=***"),
+            ("env", "env"),
+            ("/", "/"),
+            ("env A=*** sh -c 'cut in the mid…", "sh -c 'cut in the mid…"),
+        ):
+            self.assertEqual(r.short(text), want)
 
     def test_failures(self):
         self.assertIsNone(r.read())  # not installed
@@ -138,7 +161,7 @@ class FakeCommand(unittest.TestCase):
         new = {"class": "full", "cores": 2, "wait_seconds": 1, "run_seconds": 10, "cpu_seconds": 26, "exit_code": 1,
                "repository": "fix-login", "reserved_mem_gb": 3, "peak_mem_gb": 3.4, "memory_reason": None, "reserved_cores": 2}
         old = {"class": "full", "cores": 2, "wait_seconds": 0, "run_seconds": 0.01, "cpu_seconds": 1, "exit_code": 0, "repository": "old"}
-        padding = [dict(old, pad="x" * 9000)] * 12  # longer than the part that is read
+        padding = [dict(old, pad="x" * 30000)] * 12  # longer than the part that is read
         rows = [*padding, dict(new, repository="last-but-one"), old, new]
         (state / "runs.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows) + '{"half')
         d = r.finished()

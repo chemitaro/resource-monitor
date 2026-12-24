@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -13,6 +14,8 @@ TTL = 4  # The page asks every 5 seconds; several open pages share one reading.
 TIMEOUT = 3
 KINDS = ("owner", "gate", "full", "night")
 BUDGETS = ("cores", "mem", "docker_mem")
+TAIL = 262144  # Ten lines of runs.jsonl with the longest commands fit in it.
+WORD = re.compile(r"""(?:'[^']*'|"[^"]*"|[^\s'"])+""")
 _lock = threading.Lock()
 _cache = (None, None)
 
@@ -25,6 +28,38 @@ def number(value):
 def name(value):
     # A folder name only. Never a path, even if the source changes.
     return value[:80] if isinstance(value, str) and value and "/" not in value else None
+
+
+def command(value):
+    """The command that mac-reserve has already masked, and a short form for one line."""
+    if not isinstance(value, str) or not value.strip():
+        return dict(command=None, short=None)
+    value = value[:1000]
+    return dict(command=value, short=short(value))
+
+
+def short(text):
+    """Start with the program: drop a leading env and its variables, and the folder of the program."""
+    words = list(WORD.finditer(text))
+    i, env = 0, False
+    while i < len(words):
+        word = words[i][0]
+        if re.match(r"[A-Za-z_]\w*=", word.lstrip("'\"")):
+            i += 1
+        elif not env and word.rsplit("/", 1)[-1] == "env":
+            env, i = True, i + 1
+        elif env and word in ("-u", "--unset", "-C", "--chdir"):
+            i += 2
+        elif env and word.startswith("-"):
+            i += 1
+        else:
+            break
+    if i >= len(words):
+        return " ".join(text.split())
+    program, rest = words[i][0], text[words[i].end():]
+    if program.lstrip("'\"").startswith("/"):
+        program = program.strip("'\"").rsplit("/", 1)[-1] or program
+    return " ".join((program + rest).split())
 
 
 def listed(value):
@@ -50,6 +85,7 @@ def row(job, seconds):
     asked = job.get("requested_cores", job.get("cores") if "arrival" in job else None)
     return dict(
         label(job),
+        **command(job.get("command")),
         kind=kind(job.get("class")),
         cores=number(asked),
         mem=number(job.get("mem")),
@@ -59,7 +95,7 @@ def row(job, seconds):
 
 
 def shape(data, at):
-    """Keep numbers and folder names. PID, command and path stay out of the page."""
+    """Keep numbers, folder names and the masked command of each job. PID, folder and lock holder stay out."""
     if not isinstance(data, dict) or not isinstance(data.get("budgets"), dict):
         raise ValueError("unexpected status")
     if not all(isinstance(data.get(k), list) for k in ("holders", "queue")):
@@ -105,7 +141,7 @@ def finished(limit=10):
     try:
         with (root / "runs.jsonl").open("rb") as file:
             size = file.seek(0, 2)
-            start = max(0, size - 65536)
+            start = max(0, size - TAIL)
             file.seek(start)
             lines = file.read().split(b"\n")
     except FileNotFoundError:
@@ -141,6 +177,7 @@ def ended(job):
     code = job.get("exit_code")
     return dict(
         label(job),
+        **command(job.get("command")),
         kind=kind(job.get("class")),
         cores=cores,
         cpu=round(cpu, 2) if cpu is not None else None,
