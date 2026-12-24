@@ -208,6 +208,11 @@ button.tile.qtile { grid-column: span 2; height: auto; min-height: 90px; contain
 .rows > li { display: flex; align-items: baseline; gap: 6px 10px; flex-wrap: wrap; padding: 7px 0; border-top: 1px solid var(--ds-border); font-size: 13px; min-width: 0; }
 .rows > li:first-child { border-top: 0; }
 .rows .grow { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.rows .cmd { flex: 1 0 100%; width: 100%; min-width: 0; margin: -4px 0; padding: 3px 0; border: 0; background: none; color: var(--ds-muted); font: 12px/18px var(--ds-font-mono); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
+.rows .cmd:hover, .rows .cmd[aria-describedby] { color: var(--ds-text); }
+.rows .cmd:focus-visible { outline-offset: 0; }
+.cmdtip { position: fixed; z-index: 3; box-sizing: border-box; width: max-content; max-width: min(640px, calc(100vw - 24px)); padding: 8px 10px; border: 1px solid var(--ds-border-2); border-radius: var(--ds-radius); background: var(--ds-surface); color: var(--ds-text); box-shadow: var(--ds-shadow); font: 12px/1.6 var(--ds-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; overscroll-behavior: contain; }
+.cmdtip[hidden] { display: none; }
 .rows .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .table th, .table td { padding: 6px 8px; border-bottom: 1px solid var(--ds-border); text-align: left; vertical-align: top; }
@@ -415,6 +420,7 @@ button.tile .tile__value { font-size:15px; }
     <button class="iconbtn" type="button" id="sheet-close" aria-label="閉じる"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <div class="sheet__body" id="sheet-body"></div>
+  <div class="cmdtip" id="cmdtip" role="tooltip" hidden></div>
 </dialog>
 <!--
 Third-party notices for the agent logos and the monitoring mark in the Orca card
@@ -641,6 +647,7 @@ function nearest(points, x, maxDist) {
 // ---------- sheet (one level of detail) ----------
 const sheet = $("sheet");
 function openSheet(title, ...body) {
+  hideCmd();
   $("sheet-title").textContent = title;
   fill($("sheet-body"), body);
   if (!sheet.open) sheet.showModal();
@@ -1247,9 +1254,62 @@ function renderQueue() {
   fill(lines, runs.map((r) => queueLine(r, null, !two)), waits.map((r, i) => queueLine(r, i + 1, !two)),
     room < total ? el("span", { class: "qline" }, `+${n(total - room)}件`) : null);
 }
+// The whole command floats over the sheet: hover, keyboard focus or a tap. A tap keeps it until the next tap or Escape.
+const cmdTip = $("cmdtip");
+let cmdOf = null, cmdPinned = false, cmdTimer = 0;
+function hideCmd() {
+  clearTimeout(cmdTimer);
+  if (cmdOf) cmdOf.removeAttribute("aria-describedby");
+  cmdOf = null; cmdPinned = false; cmdTip.hidden = true;
+}
+function placeCmd() {
+  if (!cmdOf) return;
+  const r = cmdOf.getBoundingClientRect(), view = sheet.getBoundingClientRect(), head = $("sheet-title").parentNode.parentNode.getBoundingClientRect();
+  if (r.bottom <= head.bottom || r.top >= view.bottom) return hideCmd();
+  const below = innerHeight - r.bottom - 12, above = r.top - 12;
+  cmdTip.style.maxHeight = "none";
+  const up = cmdTip.offsetHeight > below && above > below;
+  cmdTip.style.maxHeight = `${Math.max(60, up ? above : below)}px`;
+  cmdTip.style.left = `${Math.max(12, Math.min(r.left, innerWidth - 12 - cmdTip.offsetWidth))}px`;
+  cmdTip.style.top = `${up ? r.top - 4 - cmdTip.offsetHeight : r.bottom + 4}px`;
+}
+function showCmd(btn, text) {
+  clearTimeout(cmdTimer);
+  if (cmdOf === btn) return;
+  hideCmd();
+  cmdOf = btn;
+  btn.setAttribute("aria-describedby", "cmdtip");
+  cmdTip.textContent = text; cmdTip.hidden = false; cmdTip.scrollTop = 0;
+  cmdTip.style.left = "0"; // Measure at full width, not squeezed by the last place.
+  placeCmd();
+}
+// Leaving waits a moment, so that the pointer can move onto the popover to read or select.
+const leaveCmd = () => { clearTimeout(cmdTimer); if (!cmdPinned) cmdTimer = setTimeout(hideCmd, 300); };
+cmdTip.addEventListener("pointerenter", () => clearTimeout(cmdTimer));
+cmdTip.addEventListener("pointerleave", leaveCmd);
+sheet.addEventListener("scroll", placeCmd);
+addEventListener("resize", placeCmd);
+sheet.addEventListener("close", hideCmd);
+sheet.addEventListener("pointerdown", (ev) => { if (cmdOf && !cmdOf.contains(ev.target) && !cmdTip.contains(ev.target)) hideCmd(); });
+sheet.addEventListener("keydown", (ev) => {
+  if (!cmdOf) return;
+  if (ev.key === "Escape") { ev.preventDefault(); hideCmd(); }
+  else if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && cmdTip.scrollHeight > cmdTip.clientHeight) { ev.preventDefault(); cmdTip.scrollTop += ev.key === "ArrowDown" ? 40 : -40; }
+});
+// Nothing for a record without a command.
+function cmdLine(r) {
+  if (typeof r.command !== "string" || !r.command) return null;
+  const show = (ev) => showCmd(ev.currentTarget, r.command);
+  return el("button", { class: "cmd", type: "button", on: {
+    pointerenter: (ev) => { if (ev.pointerType === "mouse") show(ev); }, pointerleave: (ev) => { if (ev.pointerType === "mouse") leaveCmd(); },
+    focus: show, blur: hideCmd,
+    click: (ev) => { if (cmdPinned && cmdOf === ev.currentTarget) hideCmd(); else { show(ev); cmdPinned = true; } },
+  } }, r.short || r.command);
+}
 function jobRow(state, tone, r) {
   return el("li", null, el("span", { class: "badge", "data-tone": tone }, state), el("span", { class: "grow" }, whatText(r)),
-    el("span", { class: "end" }, [KIND[r.kind] || "—", coresText(r.cores), memText(r.mem), r.docker === true ? "Docker" : null, dur(r.seconds)].filter(Boolean).join("・")));
+    el("span", { class: "end" }, [KIND[r.kind] || "—", coresText(r.cores), memText(r.mem), r.docker === true ? "Docker" : null, dur(r.seconds)].filter(Boolean).join("・")),
+    cmdLine(r));
 }
 function doneRow(r) {
   const over = Array.isArray(r.over) ? r.over : [];
@@ -1257,6 +1317,7 @@ function doneRow(r) {
     el("span", { class: "grow" }, whatText(r)),
     over.length ? el("span", { class: "badge", "data-tone": "warn" }, `予約より多い：${over.map((k) => k === "cpu" ? "CPU" : "メモリ").join("・")}`) : null,
     el("span", { class: "end" }, `${KIND[r.kind] || "—"}・待ち ${dur(r.wait)}・実行 ${dur(r.run)}`),
+    cmdLine(r),
     el("span", { class: "muted num", style: "flex-basis:100%" }, `CPU 予約 ${coresText(r.cores)} → 実測 ${isNum(r.cpu) ? `${n(r.cpu, 1)}コア` : "—"} / メモリ 予約 ${memText(r.mem)} → 実測 ${isNum(r.peak) ? `${n(r.peak, 1)}GB` : "—"}`));
 }
 async function queueDetail() {
