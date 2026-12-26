@@ -41,14 +41,43 @@ class RangeTests(unittest.TestCase):
             self.assertEqual(rates[12]["speed"], 1.26 if hours == 8 else 0.84)
             self.assertEqual(rates[12]["provisional"], hours == 8)
 
+    def test_unobserved_tail_never_counts_as_idle(self):
+        points = [(10000, 10, 600000), (11800, 11, 600000)]
+        for vendor in ("openai", "claude", "antigravity"):
+            rates = window(points, 70000, vendor)["rates"]
+            self.assertEqual([r["hours"] for r in rates], [24])
+            for r in window(points, 13600, vendor)["rates"]:
+                self.assertEqual((r["seconds"], r["speed"]), (1800, 3.36))
+            self.assertIsNone(window(points[:1], 20000, vendor)["speed"])
+            self.assertEqual(window(points[::-1], 13600, vendor)["rates"], [])
+
+    def test_first_weekly_reading_requires_confirmed_boundary(self):
+        for used in (0, 1):
+            current = (11800, used, 614800)
+            points = [(9900, 90, 10000), current]
+            w = window(points, 13600, "claude", window_minutes=10080)
+            self.assertEqual(w["points"], [[11800, 100 - used]])
+            self.assertEqual([(r["seconds"], r["speed"]) for r in w["rates"]
+                              if r["hours"] == 6], [(1800, 3.36 * used)])
+            for history, minutes in [([current], 10080), (points, None), (points, 60),
+                                     ([(9900, 90, 10001), current], 10080),
+                                     ([(9900, 90, 10000), (10000, used, 614800)], 10080)]:
+                self.assertEqual(window(history, 13600, "claude", window_minutes=minutes)["rates"], [])
+
+    def test_week_start_cannot_locate_consumption_inside_a_shorter_window(self):
+        w = window([(9900, 90, 10000), (38800, 4, 614800)], 38800,
+                   "claude", window_minutes=10080)
+        self.assertEqual([(r["hours"], r["speed"]) for r in w["rates"]],
+                         [(12, 0.84), (24, 0.84)])
+
     def test_time_weighted_slopes(self):
         rates = window([(0, 1, 604800), (8000, 2, 604800), (10000, 4, 604800)], 10800)[
             "rates"
         ]
         self.assertEqual([x["hours"] for x in rates], [1, 3, 6, 12, 24])
-        self.assertEqual(rates[0]["speed"], 5.04)
-        self.assertEqual(rates[1]["speed"], 1.68)
-        self.assertFalse(rates[1]["provisional"])
+        self.assertEqual(rates[0]["speed"], 6.48)
+        self.assertEqual(rates[1]["speed"], 1.814)
+        self.assertTrue(rates[1]["provisional"])
         self.assertTrue(rates[2]["provisional"])
         self.assertEqual(window([(10000, 0, 604800)], 10800)["rates"], [])
 
