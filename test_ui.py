@@ -343,13 +343,30 @@ class SyntheticData(unittest.TestCase):
         self.assertEqual(m["top"], ["needle", "needle", "needle", "hub"])
         self.assertEqual([k["c"] for k in m["needles"]], ["var(--v-openai)", "var(--v-anthropic)", "var(--v-google)"])
 
-    def test_no_needle_without_full_6_and_12_hours_or_when_saturated(self):
-        part = [dict(hours=6, speed=1, provisional=False, seconds=21600), dict(hours=12, speed=1, provisional=True, seconds=30000)]
-        for case, row in (((None, 1.0), ["記録待ち", "残り50%"]), ((1.0, None), ["記録待ち", "残り50%"]), ((1.0, None, {"rates": part}), ["記録待ち", "残り50%"]),
-                          ((1.4, 1.2, {"remaining": 0}), ["上限に到達", ""])):
+    def test_short_and_independent_rates(self):
+        part = [dict(hours=6, speed=1, provisional=False, seconds=21600),
+                dict(hours=12, speed=0.5, provisional=True, seconds=28800)]
+        m = self.meter({"codex": (None, None, {"rates": part})})
+        self.assertEqual(m["rows"][0][1:], ["1.0x 12h 0.5x（短期）", "余裕あり"])
+        self.assertEqual((len(m["needles"]), len(m["trails"])), (1, 1))
+        for case, count, row in [
+            ((None, 0.5), 0, ["— 12h 0.5x", "余裕あり"]),
+            ((1.0, None), 1, ["1.0x", "—"]),
+            ((None, None), 0, ["記録待ち", "残り50%"]),
+            ((1.4, 1.2, {"remaining": 0}), 0, ["上限に到達", ""]),
+        ]:
             m = self.meter({"codex": case})
-            self.assertEqual((m["needles"], m["trails"]), ([], []))
+            self.assertEqual((len(m["needles"]), m["trails"]), (count, []))
             self.assertEqual(m["rows"], [["OpenAI"] + row])
+
+    def test_short_zero_and_missing_duration(self):
+        rates = [dict(hours=h, speed=0, provisional=True, seconds=600) for h in (6, 12)]
+        m = self.meter({"codex": (None, None, {"rates": rates})})
+        self.assertEqual(m["rows"][0][1:], ["0.0x（短期） 12h 0.0x（短期）", "余裕あり"])
+        self.assertEqual((len(m["needles"]), m["trails"]), (1, []))
+        for r in rates:
+            r.pop("seconds")
+        self.assertEqual(self.meter({"codex": (None, None, {"rates": rates})})["needles"], [])
 
     def test_row_shows_both_averages_and_no_trend(self):
         r = self.meter({"codex": (2.2, 0.4), "claude": (0.84, 0.98)})

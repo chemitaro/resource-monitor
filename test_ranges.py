@@ -7,6 +7,40 @@ from usage import window
 
 
 class RangeTests(unittest.TestCase):
+    def test_short_weekly_rates(self):
+        for used, expected in ((11, 3.36), (10, 0)):
+            with self.subTest(used=used):
+                rates = window([(0, 10, 604800), (600, used, 604800),
+                                (1800, used, 604800)], 1800)["rates"]
+                self.assertEqual([(r["hours"], r["seconds"], r["speed"], r["provisional"])
+                                  for r in rates if r["hours"] in (6, 12)],
+                                 [(6, 1800, expected, True), (12, 1800, expected, True)])
+
+    def test_rate_boundaries(self):
+        for middle in [(600, 12, None), (600, None, 604800), (0, 12, 604800),
+                       (600, 9, 604800), (600, 0, 604800)]:
+            with self.subTest(middle=middle):
+                points = [(0, 10, 604800), middle, (600, 12, 604800)]
+                self.assertEqual(window(points, 900)["rates"], [])
+        for points in [[], [(0, 10, 604800)], [(0, 100, 604800), (60, 100, 604800)],
+                       [(0, 10, 604800), (901, 15, 604800)],
+                       [(0, 10, 604800), (600, 1, 605400)]]:
+            self.assertEqual(window(points, 900)["rates"], [])
+
+    def test_resume_after_correction_uses_only_new_interval(self):
+        points = [(0, 10, 604800), (300, 8, 604800), (900, 9, 604800)]
+        rates = window(points, 900)["rates"]
+        self.assertEqual([(r["speed"], r["seconds"]) for r in rates if r["hours"] == 6],
+                         [(10.08, 600)])
+
+    def test_split_and_complete_windows(self):
+        for hours in (8, 12):
+            points = [(0, 10, 604800), (7200, 14, 604800), (hours * 3600, 16, 604800)]
+            rates = {r["hours"]: r for r in window(points, hours * 3600)["rates"]}
+            self.assertEqual(rates[6]["speed"], 0.56)
+            self.assertEqual(rates[12]["speed"], 1.26 if hours == 8 else 0.84)
+            self.assertEqual(rates[12]["provisional"], hours == 8)
+
     def test_time_weighted_slopes(self):
         rates = window([(0, 1, 604800), (8000, 2, 604800), (10000, 4, 604800)], 10800)[
             "rates"

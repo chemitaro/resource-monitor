@@ -824,18 +824,21 @@ const onScale = (v) => Math.min(SPEED_MAX, Math.max(0, v));
 // The gradient spans the gap between the two averages, at most 0.9x wide; it says nothing about acceleration.
 function speedModel(v, w) {
   const { cap, len } = SPEED[v.name] || { cap: 90, len: 84 };
-  const rate = (hours) => { const r = (w.rates || []).find((x) => x.hours === hours); return r && !r.provisional && isNum(r.speed) ? r.speed : null; };
-  const full = saturated(w), speed = rate(NEEDLE_HOURS), tail = rate(TAIL_HOURS), pace = rate(OUTLOOK_HOURS);
+  const rate = (hours) => (w.rates || []).find((r) => r.hours === hours &&
+    isNum(r.speed) && r.speed >= 0 && isNum(r.seconds) && r.seconds > 0 && r.seconds <= hours * 3600);
+  const needle = rate(NEEDLE_HOURS), end = rate(TAIL_HOURS), pace = rate(OUTLOOK_HOURS)?.speed;
+  const speed = needle?.speed ?? null, tail = end?.speed ?? null;
   const days = isNum(w.reset) ? (w.reset - now()) / DAY : 0;
   const room = isNum(w.remaining) ? cap - (100 - w.remaining) : null;
   const lasting = isNum(room) && days > 0 ? Math.max(0, room) / days * 7 / 100 : null;
   const m = { len, cap, speed: null, tail: null, lasting, past: null, state: null, outlook: "—" };
-  if (full) return { ...m, state: "上限に到達", outlook: "" };
-  if (![speed, tail, pace].every(isNum)) return { ...m, state: "記録待ち", outlook: isNum(w.remaining) ? `残り${n(w.remaining, w.remaining % 1 ? 1 : 0)}%` : "残量 欠測" };
+  if (saturated(w)) return { ...m, state: "上限に到達", outlook: "" };
+  if (speed === null && tail === null) return { ...m, state: "記録待ち", outlook: isNum(w.remaining) ? `残り${n(w.remaining, w.remaining % 1 ? 1 : 0)}%` : "残量 欠測" };
   m.speed = speed; m.tail = tail;
-  m.past = Math.min(speed + 0.9, Math.max(speed - 0.9, tail));
-  if (isNum(lasting)) {
-    const left = room / (pace * 100 / 7);
+  m.needle = needle; m.end = end; m.state = "—";
+  if (speed !== null && tail !== null) m.past = Math.min(speed + 0.9, Math.max(speed - 0.9, tail));
+  if (isNum(lasting) && isNum(pace)) {
+    const left = pace > 0 ? room / (pace * 100 / 7) : null;
     m.outlook = room <= 0 ? `${cap}%に到達済み` : pace <= lasting ? "余裕あり"
       : left >= 1 ? `約${n(left, 1)}日で${cap}%` : left * 24 >= 1 ? `約${n(left * 24)}時間で${cap}%` : `1時間未満で${cap}%`;
   }
@@ -854,7 +857,7 @@ function renderSpeed() {
   const items = list.map(({ v, w, contract }) => {
     const m = speedModel(v, w);
     const from = isNum(m.past) ? onScale(m.past) : null, to = isNum(m.speed) ? onScale(m.speed) : null;
-    const seen = isNum(to) && Math.round(Math.abs(to - from) * 1000) >= 30;  // width on the scale, 0.03x or more
+    const seen = isNum(from) && isNum(to) && Math.round(Math.abs(to - from) * 1000) >= 30;  // width on the scale, 0.03x or more
     const sweep = seen && swept.get(contract) !== m.speed ? true : null;
     swept.set(contract, m.speed);
     return { v, w, contract, m, from, to, seen, sweep, c: stale ? "var(--s-other)" : v.c };
@@ -895,9 +898,20 @@ function renderSpeed() {
 
   // One decimal, two past the end of the scale, where the needle cannot show the difference.
   const times = (x) => `${n(x, x > SPEED_MAX ? 2 : 1)}x`;
-  const rows = items.map(({ v, w, contract, m }) => ({ c: v.c, name: v.name + (VENDORS[contract] ? "" : `（${contract}）`), speed: isNum(m.speed) ? times(m.speed) : m.state, tail: isNum(m.tail) ? `${TAIL_HOURS}h ${times(m.tail)}` : null, outlook: m.outlook, asof: stale ? `最終記録 ${when(w.asof)}` : null }));
+  const value = (r) => times(r.speed) + (r.seconds < r.hours * 3600 ? "（短期）" : "");
+  const rows = items.map(({ v, w, contract, m }) => ({
+    c: v.c, name: v.name + (VENDORS[contract] ? "" : `（${contract}）`),
+    speed: m.needle ? value(m.needle) : m.state, tail: m.end ? `${TAIL_HOURS}h ${value(m.end)}` : null,
+    outlook: m.outlook, asof: stale ? `最終記録 ${when(w.asof)}` : null,
+  }));
   const label = `消費速度のメーター。針は直近${NEEDLE_HOURS}時間の平均、グラデーションの端は直近${TAIL_HOURS}時間の平均。` + rows.map((r) => [r.name, r.speed, r.tail, r.outlook].filter(Boolean).join(" ")).join("、");
-  fill(card, head, el("div", { class: "gauge", role: "img", "aria-label": label }, scale, trails, needles),
+  const gauge = el("div", { class: "gauge", role: "img", "aria-label": label }, scale, trails, needles);
+  gauge.addEventListener("pointermove", (ev) => showTip(ev, ["消費速度", ...items.map(({ m }, i) => {
+    const detail = (r) => r ? `${value(r)}・${dur(r.seconds)}` : "—";
+    return `${rows[i].name}  針 ${detail(m.needle)} / 端 ${detail(m.end)}  ${m.outlook}`;
+  })]));
+  gauge.addEventListener("pointerleave", hideTip);
+  fill(card, head, gauge,
     el("ul", { class: "speeds" }, rows.map((r) => el("li", null,
       el("span", { class: "name" }, el("span", { class: "sw", vars: { "--c": r.c } }), r.name),
       el("span", { class: "speed" }, r.tail ? [el("b", null, r.speed), " ", el("small", null, r.tail)] : r.speed), el("span", null, r.outlook),
@@ -917,9 +931,9 @@ function speedDetail(list) {
           el("dt", null, "最大24時間の平均"), el("dd", null, speedNote(w)),
           el("dt", null, "最新の実測"), el("dd", null, when(w.asof))),
         (w.rates || []).map((r) => el("div", { class: "ends" }, `${r.hours}時間`,
-          el("meter", { min: 0, max: SPEED_MAX, value: r.speed }), `${n(r.speed, 2)}x${r.provisional ? ` 暫定 ${dur(r.seconds)}` : ""}`)));
+          el("meter", { min: 0, max: SPEED_MAX, value: r.speed }), `${n(r.speed, 2)}x${r.provisional ? ` 短期 ${dur(r.seconds)}` : ""}`)));
     }),
-    el("p", { class: "small muted" }, "出所は Orca の週次枠。記録の間は残量を据え置くため、変化が1ポイント未満なら0倍と出ることがあります。6時間と12時間の平均がそろうまで針は出しません。"),
+    el("p", { class: "small muted" }, "出所は Orca の週次枠。記録の間は残量を据え置くため、変化が1ポイント未満なら0倍と出ることがあります。短期は各期間のうち記録がある時間での平均です。"),
     el("p", { class: "small muted", style: "margin:0" }, "利用量は1時間単位の集計です。直近1時間は、いまの時間帯の開始からの値です。"),
     [["直近1時間", 3600], ["直近24時間", DAY]].map(([label, span]) => {
       const since = Math.floor((t - span) / 3600) * 3600;

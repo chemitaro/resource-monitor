@@ -1,5 +1,6 @@
 """Read only usage events. Cursors and events commit together per file."""
 
+import math
 import os, json, re, time, sqlite3, hashlib
 from datetime import datetime
 from pathlib import Path
@@ -46,13 +47,22 @@ def leverage(api, monthly):
 
 def window(points, now, vendor=None):
     valid = []
-    for t, v, r in sorted(points):
-        if not r or t > now or not 0 <= v <= 100:
+    for t, v, r in points:
+        if not all(type(x) in (int, float) and math.isfinite(x) for x in (t, v, r)):
+            valid = []
+            continue
+        if t > now:
+            continue
+        if not r or not 0 <= v <= 100 or t >= r:
+            valid = []
+            continue
+        if valid and t <= valid[-1][0]:
+            if (t, v, r) != valid[-1]:
+                valid = []
             continue
         if valid and (abs(valid[0][2] - r) > 120 or t >= valid[0][2]):
             valid = []
-        if t < r:
-            valid.append((t, v, r))
+        valid.append((t, v, r))
     if valid and now >= valid[0][2]:
         valid = []
     reset = valid[0][2] if valid else None
@@ -68,22 +78,20 @@ def window(points, now, vendor=None):
         allowed = round(left * 86400 / (reset - now), 3)
         # Orca can report a return to full quota before reset metadata changes.
         # Never include consumption before that observation in the slope.
-        start = curve[0][0]
+        start = rate_start = curve[0][0]
         for (t0, before), (t, after) in zip(curve, curve[1:]):
-            if after == 100 and before < after:
-                start = t
+            if before < after:
+                rate_start = t
+                if after == 100:
+                    start = t
         # Weight each interval rate by its duration. The integral telescopes
         # to the observed endpoint difference, including unchanged intervals.
         for hours in (1, 3, 6, 12, 24):
-            base = max(start, now - hours * 3600)
+            base = max(rate_start, now - hours * 3600)
             elapsed = now - base
             first = next(v for t, v in reversed(curve) if t <= base)
-            levels = [first] + [v for t, v in curve if t > base]
-            if (
-                elapsed >= 3600
-                and first > 0
-                and all(a >= b for a, b in zip(levels, levels[1:]))
-            ):
+            # Carry between readings, but never infer a rate from a lone point.
+            if elapsed > 0 and curve[-1][0] > rate_start and first > 0:
                 rates.append(
                     dict(
                         hours=hours,
