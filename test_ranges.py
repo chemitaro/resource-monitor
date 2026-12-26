@@ -70,12 +70,25 @@ class RangeTests(unittest.TestCase):
         self.assertEqual([(r["hours"], r["speed"]) for r in w["rates"]],
                          [(12, 0.84), (24, 0.84)])
 
+    def test_windows_anchor_to_last_observation_and_expire_independently(self):
+        points = [(100000 + i * 3600, 10 + i, 600000) for i in range(14)]
+        end = points[-1][0]
+        for age, expected in [(0, [6, 12]), (1, [6, 12]), (300, [6, 12]),
+                              (21599, [6, 12]), (21600, [12]), (43200, [])]:
+            with self.subTest(age=age):
+                w = window(points, end + age)
+                self.assertEqual(w["asof"], end)
+                self.assertEqual([(r["hours"], r["speed"], r["seconds"], r["provisional"])
+                                  for r in w["rates"] if r["hours"] in (6, 12)],
+                                 [(h, 1.68, h * 3600, False) for h in expected])
+        self.assertIsNone(window(points, end + 86400)["speed"])
+
     def test_time_weighted_slopes(self):
         rates = window([(0, 1, 604800), (8000, 2, 604800), (10000, 4, 604800)], 10800)[
             "rates"
         ]
         self.assertEqual([x["hours"] for x in rates], [1, 3, 6, 12, 24])
-        self.assertEqual(rates[0]["speed"], 6.48)
+        self.assertEqual(rates[0]["speed"], 5.04)
         self.assertEqual(rates[1]["speed"], 1.814)
         self.assertTrue(rates[1]["provisional"])
         self.assertTrue(rates[2]["provisional"])

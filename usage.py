@@ -95,8 +95,9 @@ def window(points, now, vendor=None, *, window_minutes=None):
                 rate_start = t
                 if after == 100:
                     start = t
+
         def interval(hours, start):
-            cutoff = now - hours * 3600
+            cutoff = end - hours * 3600
             if (start == curve[0][0] and confirmed_start is not None
                     and cutoff <= confirmed_start < start):
                 return confirmed_start, 100
@@ -106,6 +107,8 @@ def window(points, now, vendor=None, *, window_minutes=None):
         # Weight each interval rate by its duration. The integral telescopes
         # to the observed endpoint difference, including unchanged intervals.
         for hours in (1, 3, 6, 12, 24):
+            if now - end >= hours * 3600:
+                continue
             base, first = interval(hours, rate_start)
             elapsed = end - base
             # Carry between readings, but never infer a rate from a lone point.
@@ -124,7 +127,8 @@ def window(points, now, vendor=None, *, window_minutes=None):
         if span < 3600 and (level == 100 or now - (reset - WEEK) < 3600):
             reason = "reset"
         elif (
-            span >= 3600
+            now - end < 86400
+            and span >= 3600
             and level > 0
             and all(a >= b for a, b in zip(values, values[1:]))
         ):

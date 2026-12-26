@@ -18,7 +18,7 @@ class Events(unittest.TestCase):
         points = [[0, 10, 604800], [80000, 19, 604800], [87860, 20, 604800]]
         for vendor in ("codex", "claude", "antigravity"):
             w = window(points, 100000, vendor)
-            self.assertEqual((w["remaining"], w["speed"]), (80, 0.81))
+            self.assertEqual((w["remaining"], w["speed"]), (80, 0.7))
             self.assertTrue(w["carry"])
             self.assertFalse(w["provisional"])
 
