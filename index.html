@@ -596,7 +596,8 @@ function groupBy(rows, keyFn) {
 
 // ---------- tooltip ----------
 const tip = $("tip");
-function showTip(ev, lines) {
+function showTip(ev, lines, source = "") {
+  tip.dataset.source = source;
   fill(tip, lines.map((l, i) => i ? el("div", null, l) : el("b", null, l)));
   tip.hidden = false;
   const x = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8), y = Math.min(ev.clientY + 14, innerHeight - tip.offsetHeight - 8);
@@ -651,7 +652,9 @@ function nearest(points, x, maxDist) {
 
 // ---------- sheet (one level of detail) ----------
 const sheet = $("sheet");
+let refreshWeekSheet = null;
 function openSheet(title, ...body) {
+  refreshWeekSheet = null;
   hideCmd();
   $("sheet-title").textContent = title;
   fill($("sheet-body"), body);
@@ -719,8 +722,18 @@ function usageDetail(title, rows, note, weekRows = rows) {
 }
 
 // ---------- A: weekly windows ----------
+// A /data snapshot can outlive a rate. Both timestamps are Unix seconds.
+function visibleWindow(w, t) {
+  const active = isNum(w.reset) && t < w.reset;
+  const age = active && isNum(w.asof) && w.asof <= t ? t - w.asof : Infinity;
+  const rates = (w.rates || []).filter((r) => isNum(r.hours) && age < r.hours * 3600 &&
+    isNum(r.speed) && r.speed >= 0 && isNum(r.seconds) && r.seconds > 0 && r.seconds <= r.hours * 3600);
+  return { ...w, rates, remaining: active ? w.remaining : null,
+    speed: age < DAY ? w.speed : null, speed_reason: age < DAY ? w.speed_reason : "waiting",
+    allowed_pct_day: active ? w.allowed_pct_day : null };
+}
 function windowList() {
-  const c = data.c;
+  const c = data.c, t = now();
   if (!c || !c.windows) return [];
   const contractVendor = new Map(rowsOf().map((r) => [r.contract, r.vendor]));
   const seen = new Map();
@@ -728,7 +741,7 @@ function windowList() {
     const vendor = contractVendor.get(contract) || contract;
     const v = vendorOf(vendor);
     const k = (seen.get(v.name) || 0); seen.set(v.name, k + 1);
-    return { contract, vendor, v, w: w || {}, dash: k > 0 || (w && w.estimated) ? "6 4" : null };
+    return { contract, vendor, v, w: visibleWindow(w || {}, t), dash: k > 0 || (w && w.estimated) ? "6 4" : null };
   });
 }
 const saturated = (w) => isNum(w.remaining) && w.remaining <= 0;
@@ -758,7 +771,7 @@ function renderBurn() {
     const nowX = isNum(w.reset) ? Math.min(7, 7 - (w.reset - t) / DAY) : null;
     if (carry && cur.length && isNum(nowX) && nowX > cur[cur.length - 1][0]) cur.push([nowX, cur[cur.length - 1][1]]);
     parts.push(cur);
-    return { color: v.c, dash, parts, end: pts.length && isNum(w.remaining) ? pts[pts.length - 1] : null, pts, carry, nowX };
+    return { color: v.c, dash, parts, end: pts.length ? pts[pts.length - 1] : null, pts, carry, nowX };
   });
   const chart = lineChart({
     series, x0: 0, x1: 7, y0: 0, y1: 100, h: 230, w: widthOf(card),
@@ -788,15 +801,14 @@ function renderBurn() {
       isNum(w.remaining) ? `残 ${n(w.remaining, w.remaining % 1 ? 1 : 0)}%` : "残量 欠測",
       " ・ ", isNum(w.reset) ? `リセットまで ${(Math.max(0, w.reset - t) / DAY).toFixed(1)}日` : "リセット 不明"))));
   // One line per contract (name, plan, remaining, days to reset); notes and freshness are in the detail.
-  fill(card, head, chart, legend, more("注記・内訳", () => burnDetail(list)));
+  fill(card, head, chart, legend, more("注記・内訳", () => burnDetail(windowList())));
 }
 function burnDetail(list) {
-  const rows = rowsOf();
+  const rows = rowsOf(), updates = new Map();
   openSheet("週次の内訳（契約別）", el("p", { class: "small muted", style: "margin:0" }, `横軸は週次窓の0〜7日、縦軸は残量です。点線の対角線が理想。観測 ${ago(data.c_at)}。`), list.map(({ contract, v, w }) => {
     const rs = rows.filter((r) => r.contract === contract);
-    return el("div", { class: "stack" },
-      el("h4", null, `${v.name}${v.tool ? `（${v.tool}）` : ""}`),
-      el("dl", { class: "kv" },
+    const details = el("dl", { class: "kv" });
+    const update = (w) => fill(details,
         el("dt", null, "プラン"), el("dd", null, planText(w) || "未取得", w.mismatch === true ? [" ", el("span", { class: "badge", "data-tone": "warn" }, "設定と相違"), " 設定ファイルのプランと観測したプランが一致しません"] : null),
         el("dt", null, "残量"), el("dd", null, isNum(w.remaining) ? `${n(w.remaining, 1)}%${saturated(w) ? "（上限に到達・飽和）" : ""}` : "欠測"),
         el("dt", null, "リセットまで"), el("dd", null, isNum(w.reset) ? `${(Math.max(0, w.reset - now()) / DAY).toFixed(1)}日` : "不明"),
@@ -807,10 +819,18 @@ function burnDetail(list) {
         el("dt", null, w.carry === true ? "最新の実測" : "観測"), el("dd", null, `${when(w.asof)}（${ago(w.asof)}）`),
         el("dt", null, "倍率 L"), el("dd", null, isNum(w.L) ? `${n(w.L, 1)}倍` : "未確定（$E は出しません）"),
         w.partial === true ? [el("dt", null, "換算"), el("dd", null, el("span", { class: "badge", "data-tone": "warn" }, "部分額"), " 未換算の利用を含む換算済み小計です")] : null,
-        el("dt", null, "出所"), el("dd", null, w.source || "—")),
+        el("dt", null, "出所"), el("dd", null, w.source || "—"));
+    updates.set(contract, update);
+    update(w);
+    return el("div", { class: "stack" },
+      el("h4", null, `${v.name}${v.tool ? `（${v.tool}）` : ""}`), details,
       usageTable(rs, (r) => `${r.project} / ${roleName(r.role)}`, "リポジトリ / ロール", 12),
       hourlyBars(rs));
   }), el("p", { class: "small muted", style: "margin:0" }, "同じ週次窓では次の記録まで残量を据え置き、残量が増えたところで線を切ります。"));
+  refreshWeekSheet = (current) => {
+    const windows = new Map(current.map(({ contract, w }) => [contract, w]));
+    for (const [contract, update] of updates) update(windows.get(contract) || {});
+  };
 }
 function speedNote(w) {
   if (saturated(w)) return "上限に到達";
@@ -829,8 +849,7 @@ const onScale = (v) => Math.min(SPEED_MAX, Math.max(0, v));
 // The gradient spans the gap between the two averages, at most 0.9x wide; it says nothing about acceleration.
 function speedModel(v, w) {
   const { cap, len } = SPEED[v.name] || { cap: 90, len: 84 };
-  const rate = (hours) => (w.rates || []).find((r) => r.hours === hours &&
-    isNum(r.speed) && r.speed >= 0 && isNum(r.seconds) && r.seconds > 0 && r.seconds <= hours * 3600);
+  const rate = (hours) => w.rates.find((r) => r.hours === hours);
   const needle = rate(NEEDLE_HOURS), end = rate(TAIL_HOURS), pace = rate(OUTLOOK_HOURS)?.speed;
   const speed = needle?.speed ?? null, tail = end?.speed ?? null;
   const days = isNum(w.reset) ? (w.reset - now()) / DAY : 0;
@@ -852,7 +871,9 @@ function speedModel(v, w) {
 const swept = new Map();  // contract -> last needle value, so polling the same value never moves a needle again
 function renderSpeed() {
   const card = $("card-speed"), list = windowList();
-  const head = el("div", { class: "card__head" }, el("h3", { class: "card__title" }, more("消費速度", () => speedDetail(list))), el("span", { class: "card__meta" }, `針は直近${NEEDLE_HOURS}時間・残像の端は${TAIL_HOURS}時間の平均`));
+  if (tip.dataset.source === "speed") hideTip();
+  if (sheet.open) refreshWeekSheet?.(list);
+  const head = el("div", { class: "card__head" }, el("h3", { class: "card__title" }, more("消費速度", () => speedDetail(windowList()))), el("span", { class: "card__meta" }, `針は直近${NEEDLE_HOURS}時間・残像の端は${TAIL_HOURS}時間の平均`));
   if (!list.length) return fill(card, head, el("p", { class: "empty" }, data.c === undefined ? "収集を待っています（5分ごと）。" : "速度を出す観測がありません。"));
   const W = 360, H = 204, cx = 180, cy = 176, R = 138;
   const P = (v, r, turn = 0) => { const a = Math.PI * onScale(v) / SPEED_MAX + turn; return [cx - r * Math.cos(a), cy - r * Math.sin(a)]; };
@@ -911,10 +932,11 @@ function renderSpeed() {
   }));
   const label = `消費速度のメーター。針は直近${NEEDLE_HOURS}時間の平均、グラデーションの端は直近${TAIL_HOURS}時間の平均。` + rows.map((r) => [r.name, r.speed, r.tail, r.outlook].filter(Boolean).join(" ")).join("、");
   const gauge = el("div", { class: "gauge", role: "img", "aria-label": label }, scale, trails, needles);
-  gauge.addEventListener("pointermove", (ev) => showTip(ev, ["消費速度", ...items.map(({ m }, i) => {
+  gauge.addEventListener("pointermove", (ev) => showTip(ev, ["消費速度", ...items.map(({ v, w }, i) => {
+    const m = speedModel(v, visibleWindow(w, now()));
     const detail = (r) => r ? `${value(r)}・${dur(r.seconds)}` : "—";
     return `${rows[i].name}  針 ${detail(m.needle)} / 端 ${detail(m.end)}  ${m.outlook}`;
-  })]));
+  })], "speed"));
   gauge.addEventListener("pointerleave", hideTip);
   fill(card, head, gauge,
     el("ul", { class: "speeds" }, rows.map((r) => el("li", null,
@@ -924,10 +946,8 @@ function renderSpeed() {
 }
 function speedDetail(list) {
   const rows = rowsOf(), t = now();
-  openSheet("消費速度",
-    el("p", { class: "small muted", style: "margin:0" }, `1.0x は7日で100%を使う速さです。針は直近${NEEDLE_HOURS}時間の平均、グラデーションの端は直近${TAIL_HOURS}時間の平均です。`),
-    el("p", { class: "small muted", style: "margin:0" }, `外側の三角は、OpenAI と Anthropic は使用90%、Antigravity は100%に、リセットの時点でちょうど届く速さです。「約N日で90%」と「余裕あり」は、先の予測がより安定している直近${OUTLOOK_HOURS}時間の平均で計算するため、針と三角の位置関係と合わないことがあります。`),
-    list.map(({ v, w, contract }) => {
+  const readings = el("div", { style: "display:contents" });
+  const refresh = (current) => fill(readings, current.map(({ v, w, contract }) => {
       const m = speedModel(v, w);
       return el("div", null, el("h4", null, vendorName(v, w, contract).map((x) => [x, " "])),
         el("dl", { class: "kv" },
@@ -937,7 +957,12 @@ function speedDetail(list) {
           el("dt", null, "最新の実測"), el("dd", null, when(w.asof))),
         (w.rates || []).map((r) => el("div", { class: "ends" }, `${r.hours}時間`,
           el("meter", { min: 0, max: SPEED_MAX, value: r.speed }), `${n(r.speed, 2)}x${r.provisional ? ` 短期 ${dur(r.seconds)}` : ""}`)));
-    }),
+    }));
+  refresh(list);
+  openSheet("消費速度",
+    el("p", { class: "small muted", style: "margin:0" }, `1.0x は7日で100%を使う速さです。針は直近${NEEDLE_HOURS}時間の平均、グラデーションの端は直近${TAIL_HOURS}時間の平均です。`),
+    el("p", { class: "small muted", style: "margin:0" }, `外側の三角は、OpenAI と Anthropic は使用90%、Antigravity は100%に、リセットの時点でちょうど届く速さです。「約N日で90%」と「余裕あり」は、先の予測がより安定している直近${OUTLOOK_HOURS}時間の平均で計算するため、針と三角の位置関係と合わないことがあります。`),
+    readings,
     el("p", { class: "small muted" }, "出所は Orca の週次枠。記録の間は残量を据え置くため、変化が1ポイント未満なら0倍と出ることがあります。短期は各期間のうち記録がある時間での平均です。"),
     el("p", { class: "small muted", style: "margin:0" }, "利用量は1時間単位の集計です。直近1時間は、いまの時間帯の開始からの値です。"),
     [["直近1時間", 3600], ["直近24時間", DAY]].map(([label, span]) => {
@@ -945,6 +970,7 @@ function speedDetail(list) {
       const rs = rows.filter((r) => r.t >= since);
       return el("div", null, el("h4", null, label), usageTable(rs, (r) => `${vendorOf(r.vendor).name} / ${r.project} / ${roleName(r.role)} / ${issueLabel(r.issue)}`, "契約 / リポジトリ / ロール / Issue", 12));
     }));
+  refreshWeekSheet = refresh;
 }
 
 // ---------- B: Gemini, Dot, human tasks ----------

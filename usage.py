@@ -11,6 +11,7 @@ from plans import cached_label, prices, resolve
 HOME = Path.home()
 ORCA = HOME / "Library/Application Support/orca"
 WEEK = 604800
+RESET_TOLERANCE = 120  # seconds from the first reset in a window
 RATES = {
     "gemini-4-neon": (3, 0.15, None, None, 15),
     "claude-haiku-5-5": (0.1, 0.01, 0.125, 0.2, 0.5),
@@ -47,6 +48,7 @@ def leverage(api, monthly):
 
 def window(points, now, vendor=None, *, window_minutes=None):
     valid = []
+    anchor = expired_reset = None
     confirmed_start = None
     for t, v, r in points:
         if not all(type(x) in (int, float) and math.isfinite(x) for x in (t, v, r)):
@@ -61,9 +63,18 @@ def window(points, now, vendor=None, *, window_minutes=None):
             if (t, v, r) != valid[-1]:
                 valid = []
             continue
+        # Keep the first reset across gaps only to reject old-week reposts.
+        # It cannot confirm the next week or supply a calibration boundary.
+        if anchor is not None and t >= anchor:
+            expired_reset = anchor
+        if expired_reset is not None and t >= expired_reset and abs(r - expired_reset) <= RESET_TOLERANCE:
+            valid = []
+            continue
+        if anchor is None or abs(r - anchor) > RESET_TOLERANCE:
+            anchor = r
         if not valid:
             confirmed_start = None
-        elif abs(valid[0][2] - r) > 120 or t >= valid[0][2]:
+        elif abs(valid[0][2] - r) > RESET_TOLERANCE or t >= valid[0][2]:
             # A weekly duration alone cannot prove when this account reset.
             previous_reset = valid[0][2]
             confirmed_start = (
@@ -77,7 +88,7 @@ def window(points, now, vendor=None, *, window_minutes=None):
         valid = []
     reset = valid[0][2] if valid else None
     curve = [
-        [t, 100 - v] for t, v, r in valid if abs(r - reset) <= 120 and t >= reset - WEEK
+        [t, 100 - v] for t, v, r in valid if abs(r - reset) <= RESET_TOLERANCE and t >= reset - WEEK
     ]
     speed = left = allowed = None
     reason = "waiting"

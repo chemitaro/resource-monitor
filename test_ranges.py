@@ -64,6 +64,51 @@ class RangeTests(unittest.TestCase):
                                      ([(9900, 90, 10000), (10000, used, 614800)], 10080)]:
                 self.assertEqual(window(history, 13600, "claude", window_minutes=minutes)["rates"], [])
 
+    def test_expired_week_cannot_restart_from_reposted_reset_jitter(self):
+        first = (9700, 97, 10000)
+        replay = [(10000, 97, 10060), (10030, 98, 10060)]
+        for history in (
+            [first, replay[0]],
+            [first, *replay],
+            [first, (9950, None, 10000), *replay],
+            [first, (10000, 97, 9880), *replay],
+            [first, (10000, 97, 10000), *replay],
+            [first, (10000, 0, 614800), *replay],
+            [first, (10000, 97, 10120), (10030, 98, 10120)],
+        ):
+            with self.subTest(history=history):
+                w = window(history, 10030, window_minutes=10080)
+                self.assertEqual(w["rates"], [])
+                self.assertIsNone(w["remaining"])
+                self.assertIsNone(w["asof"])
+                self.assertIsNone(w["reset"])
+
+    def test_repost_requires_a_known_matching_week_end(self):
+        first = (9700, 97, 10000)
+        for delta in (-120, 120):
+            self.assertEqual(window([first, (9800, 98, 10000 + delta)], 9800)["reset"], 10000)
+        readings = [(10000, 97, 10120), (10030, 98, 10120)]
+        for history in (readings, [(9700, None, 10000), *readings]):
+            self.assertEqual(window(history, 10030)["rates"][0]["speed"], 201.6)
+        split = window([first, (10000, 1, 10121)], 10000, window_minutes=10080)
+        self.assertEqual((split["reset"], split["rates"]), (10121, []))
+        # An exact weekly transition still confirms the start. A gap cannot prove it.
+        boundary = window([first, (10000, 0, 614800)], 10000, window_minutes=10080)
+        self.assertEqual((boundary["remaining"], boundary["rates"]), (100, []))
+        current = (10300, 1, 614800)
+        for history, expected in (([first, current], [20.16]), ([first, *readings, current], [])):
+            w = window(history, 10300, window_minutes=10080)
+            self.assertEqual((w["reset"], w["remaining"]), (614800, 99))
+            self.assertEqual([r["speed"] for r in w["rates"] if r["hours"] == 6], expected)
+
+    def test_before_gap_reset_cannot_confirm_a_new_week(self):
+        history = [(9200, 50, 10000), (9500, None, 10000), (9700, 80, 10060)]
+        self.assertEqual(window(history, 9700)["reset"], 10060)
+        new_week = window(history + [(10300, 1, 614800)], 10300, window_minutes=10080)
+        self.assertEqual(new_week["rates"], [])
+        replay = window(history + [(10000, 80, 10120), (10030, 81, 10120)], 10030)
+        self.assertIsNone(replay["remaining"])
+
     def test_week_start_cannot_locate_consumption_inside_a_shorter_window(self):
         w = window([(9900, 90, 10000), (38800, 4, 614800)], 38800,
                    "claude", window_minutes=10080)
