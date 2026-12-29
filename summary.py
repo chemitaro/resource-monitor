@@ -92,7 +92,7 @@ def encode(state, row, t, db):
         if len(raw) <= 2048:
             return raw
         if not n + p:
-            return None
+            return raw if len(raw) <= 4096 else None
         if n >= p:
             n -= 1
         else:

@@ -33,6 +33,38 @@ class Test(unittest.TestCase):
         self.assertEqual(len(d["top_consumers"]) + d["omitted"]["consumers"], 30)
         self.assertIsNone(d["overlap_pressure_seconds"])
 
+    def test_summary_limits_after_omitting_details(self):
+        import json, summary
+
+        db = m.connect(":memory:")
+        self.addCleanup(db.close)
+        window = dict(remaining=0, reset=None, source="週")
+        state = dict(c=dict(windows={"vendor": window}))
+        base = summary.encode(state, {}, 1, db)
+        self.assertIn("週".encode(), base)
+
+        # Zero tokens keep unknown_share null. The omitted counts stay one digit,
+        # so the detail-free byte length is unchanged by adding these records.
+        state["c"]["rows"] = [
+            dict(project="例", role="dev", issue="-", tokens=0, t=1, e=None)
+        ]
+        state["d"] = dict(prs=[dict(repo="例", number=1, merged=1)])
+        for size in (2048, 2049, 4096, 4097):
+            with self.subTest(size=size):
+                window["source"] = "週" + "x" * (size - len(base))
+                raw = summary.encode(state, {}, 1, db)
+                if size == 4097:
+                    self.assertIsNone(raw)
+                    continue
+                self.assertIsNotNone(raw)
+                self.assertEqual(len(raw), size)
+                data = json.loads(raw)
+                self.assertEqual(data["version"], 1)
+                self.assertEqual(data["provider_windows"]["vendor"], window)
+                self.assertEqual(data["top_consumers"], [])
+                self.assertEqual(data["recent_merged_prs"], [])
+                self.assertEqual(data["omitted"], {"consumers": 1, "prs": 1})
+
     def test_window(self):
         from usage import window
 
