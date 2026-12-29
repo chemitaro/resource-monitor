@@ -33,7 +33,7 @@ SQLite は単一 WAL。書込担当を1つにし、読取は短いスナップ�
 
 上段Bは Gemini 占有推移、Dot の依頼・完了数と帰属先、本人待ち。中段はホスト各項目から1h・24h・7d・30dの平均、ピーク、持続時間へ。稼働エージェントは稼働中小計と期間総額を分離。下段は $E とトークンを切り替える2円グラフ。各スライスから同じ明細の時系列・Issue一覧・キャッシュ率・$A と $E へ。計画値がある場合のみ実績と比較。直近PRから元PR・CI・Issueへ直接リンク。
 
-毎分、同一時点の UTF-8 JSON を同一ディレクトリで原子的に置換。目標1〜2KB、最大2048バイト。period、provider_windows（残量、速度倍率、許容速度、reset、観測時刻、出所）、ホスト余力と稼働枠、top_consumers（project × role × issue、$E、tokens）、overlap_pressure_seconds、human_tasks（総数、期限3区分、期限なし、最古秒）、recent_merged_prs、unknown_share、missing_share を含める。上位消費とPRを実バイト長で削り各省略数を残す。取得できなかったトークンの総数は推測しない。
+毎分、同一時点の UTF-8 JSON を同一ディレクトリで原子的に置換。目標1〜2KB、通常は2048バイト以内。period、provider_windows（残量、速度倍率、許容速度、reset、観測時刻、出所）、ホスト余力と稼働枠、top_consumers（project × role × issue、$E、tokens）、overlap_pressure_seconds、human_tasks（総数、期限3区分、期限なし、最古秒）、recent_merged_prs、unknown_share、missing_share を含める。2048バイトを超えたら上位消費とPRの件数が多い側（同数なら上位消費）の末尾から1件ずつ削り、各省略数を残す。両方が0件でも2048バイトを超える場合に限り、4096バイトまで出力する。なお4096バイトを超えた場合は置換せず、前回の要約が残る。初回ならファイルは作られず、取得時は404となる。取得できなかったトークンの総数は推測しない。
 
 ## 検証
 
