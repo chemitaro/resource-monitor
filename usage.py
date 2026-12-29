@@ -1,5 +1,6 @@
 """Read only usage events. Cursors and events commit together per file."""
 
+import math
 import os, json, re, time, sqlite3, hashlib
 from datetime import datetime
 from pathlib import Path
@@ -10,6 +11,7 @@ from plans import cached_label, prices, resolve
 HOME = Path.home()
 ORCA = HOME / "Library/Application Support/orca"
 WEEK = 604800
+RESET_TOLERANCE = 120  # seconds from the first reset in a window
 RATES = {
     "gemini-4-neon": (3, 0.15, None, None, 15),
     "claude-haiku-5-5": (0.1, 0.01, 0.125, 0.2, 0.5),
@@ -44,46 +46,84 @@ def leverage(api, monthly):
     return api / (monthly * 12 / 52) if api and monthly else None
 
 
-def window(points, now, vendor=None):
+def window(points, now, vendor=None, *, window_minutes=None):
     valid = []
-    for t, v, r in sorted(points):
-        if not r or t > now or not 0 <= v <= 100:
-            continue
-        if valid and (abs(valid[0][2] - r) > 120 or t >= valid[0][2]):
+    anchor = expired_reset = None
+    confirmed_start = None
+    for t, v, r in points:
+        if not all(type(x) in (int, float) and math.isfinite(x) for x in (t, v, r)):
             valid = []
-        if t < r:
-            valid.append((t, v, r))
+            continue
+        if t > now:
+            continue
+        if not r or not 0 <= v <= 100 or t >= r:
+            valid = []
+            continue
+        if valid and t <= valid[-1][0]:
+            if (t, v, r) != valid[-1]:
+                valid = []
+            continue
+        # Keep the first reset across gaps only to reject old-week reposts.
+        # It cannot confirm the next week or supply a calibration boundary.
+        if anchor is not None and t >= anchor:
+            expired_reset = anchor
+        if expired_reset is not None and t >= expired_reset and abs(r - expired_reset) <= RESET_TOLERANCE:
+            valid = []
+            continue
+        if anchor is None or abs(r - anchor) > RESET_TOLERANCE:
+            anchor = r
+        if not valid:
+            confirmed_start = None
+        elif abs(valid[0][2] - r) > RESET_TOLERANCE or t >= valid[0][2]:
+            # A weekly duration alone cannot prove when this account reset.
+            previous_reset = valid[0][2]
+            confirmed_start = (
+                previous_reset
+                if window_minutes == 10080 and previous_reset == r - WEEK and t >= previous_reset
+                else None
+            )
+            valid = []
+        valid.append((t, v, r))
     if valid and now >= valid[0][2]:
         valid = []
     reset = valid[0][2] if valid else None
     curve = [
-        [t, 100 - v] for t, v, r in valid if abs(r - reset) <= 120 and t >= reset - WEEK
+        [t, 100 - v] for t, v, r in valid if abs(r - reset) <= RESET_TOLERANCE and t >= reset - WEEK
     ]
     speed = left = allowed = None
     reason = "waiting"
     provisional = False
     rates = []
     if curve:
-        left = curve[-1][1]
+        end, left = curve[-1]
         allowed = round(left * 86400 / (reset - now), 3)
         # Orca can report a return to full quota before reset metadata changes.
         # Never include consumption before that observation in the slope.
-        start = curve[0][0]
+        # The boundary is a baseline for consumption, never an observed chart point.
+        start = rate_start = curve[0][0]
         for (t0, before), (t, after) in zip(curve, curve[1:]):
-            if after == 100 and before < after:
-                start = t
+            if before < after:
+                rate_start = t
+                if after == 100:
+                    start = t
+
+        def interval(hours, start):
+            cutoff = end - hours * 3600
+            if (start == curve[0][0] and confirmed_start is not None
+                    and cutoff <= confirmed_start < start):
+                return confirmed_start, 100
+            base = max(start, cutoff)
+            return base, next(v for t, v in reversed(curve) if t <= base)
+
         # Weight each interval rate by its duration. The integral telescopes
         # to the observed endpoint difference, including unchanged intervals.
         for hours in (1, 3, 6, 12, 24):
-            base = max(start, now - hours * 3600)
-            elapsed = now - base
-            first = next(v for t, v in reversed(curve) if t <= base)
-            levels = [first] + [v for t, v in curve if t > base]
-            if (
-                elapsed >= 3600
-                and first > 0
-                and all(a >= b for a, b in zip(levels, levels[1:]))
-            ):
+            if now - end >= hours * 3600:
+                continue
+            base, first = interval(hours, rate_start)
+            elapsed = end - base
+            # Carry between readings, but never infer a rate from a lone point.
+            if elapsed > 0 and first > 0:
                 rates.append(
                     dict(
                         hours=hours,
@@ -92,14 +132,14 @@ def window(points, now, vendor=None):
                         seconds=elapsed,
                     )
                 )
-        baseline = max(now - 86400, start)
-        span = now - baseline
-        level = next(v for t, v in reversed(curve) if t <= baseline)
+        baseline, level = interval(24, start)
+        span = end - baseline
         values = [level] + [v for t, v in curve if t > baseline]
         if span < 3600 and (level == 100 or now - (reset - WEEK) < 3600):
             reason = "reset"
         elif (
-            span >= 3600
+            now - end < 86400
+            and span >= 3600
             and level > 0
             and all(a >= b for a, b in zip(values, values[1:]))
         ):
@@ -461,10 +501,9 @@ def collect():
         fee = plans.get(contract, {})
         account = fee.get("account", "default")
         name = "gemini-weekly" if vendor == "antigravity" else "weekly"
+        series = data.get(f"local|{vendor}|{account}|{name}", {})
         w = windows[contract] = window(
-            data.get(f"local|{vendor}|{account}|{name}", {}).get("points", []),
-            now,
-            vendor,
+            series.get("points", []), now, vendor, window_minutes=series.get("windowMinutes"),
         )
         start = w["reset"] - WEEK if w["reset"] else now - WEEK
 

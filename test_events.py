@@ -7,7 +7,7 @@ class Events(unittest.TestCase):
     def test_claude_holds_and_uses_day(self):
         points = [[0, 60, 604800], [10000, 61, 604800], [24000, 63, 604800]]
         w = window(points, 36000, "claude")
-        self.assertEqual((w["remaining"], w["speed"], w["asof"]), (37, 0.5, 24000))
+        self.assertEqual((w["remaining"], w["speed"], w["asof"]), (37, 0.76, 24000))
         self.assertEqual(window(points, 36000)["remaining"], 37)
         self.assertIsNone(window(points, 604800, "claude")["remaining"])
         self.assertIsNone(
@@ -27,10 +27,12 @@ class Events(unittest.TestCase):
         w = window(points, 33599, "claude")
         self.assertIsNone(w["speed"])
         self.assertEqual(w["speed_reason"], "reset")
+        self.assertIsNone(window(points, 33600, "claude")["speed"])
+        points.append([33600, 1, 604800])
         w = window(points, 33600, "claude")
         self.assertEqual(w["speed"], 1.68)
         self.assertTrue(w["provisional"])
-        self.assertFalse(window(points, 51600, "claude")["provisional"])
+        self.assertFalse(window(points + [[51600, 1, 604800]], 51600, "claude")["provisional"])
         self.assertEqual(window([], 36000)["speed_reason"], "waiting")
 
     def test_open_intervals_have_no_release_but_accrue_time_to_now(self):

@@ -41,7 +41,7 @@ class DashboardPage(unittest.TestCase):
         self.assertNotRegex(PAGE, r"/(?:Users|Volumes|home)/|\b\d{1,3}(\.\d{1,3}){3}\b")
 
 # A tiny DOM so the page script can render synthetic /data in node; text and attributes are read back.
-SHIM = r"""
+DOM = r"""
 class Node {
   constructor(tag) { this.tag = tag; this.kids = []; this.attrs = {}; this.style = { setProperty() {} }; this.dataset = {}; this._text = ""; this.on = {}; this.clientWidth = 600; }
   append(...k) { for (const x of k) this.kids.push(x instanceof Node ? x : new Text(String(x))); }
@@ -58,6 +58,7 @@ class Text extends Node { constructor(t) { super("#text"); this._text = t; } }
 globalThis.Node = Node;
 const ids = {}, docOn = {}, intervals = [], fetched = [];
 const CFG = JSON.parse(process.argv[3] || "{}");
+if (Number.isFinite(CFG.now)) Date.now = () => CFG.now * 1000;
 globalThis.document = {
   hidden: !!CFG.hidden, documentElement: { dataset: {} },
   getElementById: (id) => ids[id] || (ids[id] = new Node("div")),
@@ -70,6 +71,7 @@ const DATA = JSON.parse(process.argv[2]);
 const plan = Array.isArray(CFG.agents) ? CFG.agents.slice() : [];
 globalThis.fetch = async (path) => {
   fetched.push(path);
+  if (path === "/data" && CFG.offline) return { ok: false, status: 503 };
   // /reservations: CFG.reservations {body} or nothing (unreadable); /reservations/finished: CFG.finished.
   if (path.startsWith("/reservations")) {
     const body = path === "/reservations" ? CFG.reservations : CFG.finished;
@@ -85,6 +87,9 @@ globalThis.fetch = async (path) => {
 const src = require("fs").readFileSync(process.argv[1], "utf8");
 eval(src.slice(src.indexOf("<script>") + 8, src.lastIndexOf("</script>")));
 const cls = (n, c) => (n.attrs.class === c ? [n] : []).concat(n.kids.flatMap((k) => cls(k, c)));
+"""
+
+SHIM = DOM + r"""
 // Later steps: "click:<i>" presses row i's title, "tick" runs the 10-second timer, "hide" hides the page, "visible" fires the return-to-page handler.
 for (const [i, how] of (CFG.after || []).entries()) setTimeout(() => {
   if (how.startsWith("click:")) { const b = cls(ids["card-orca"], "orow")[+how.slice(6)].kids.find((k) => k.tag === "button"); b.on.click(); }
@@ -151,14 +156,38 @@ setTimeout(() => {
 """
 
 
-def render(data, **cfg):
+def render(data, script=SHIM, **cfg):
     out = subprocess.run(
-        ["node", "-e", SHIM, str(Path(__file__).resolve().parent / "index.html"), json.dumps(data), json.dumps(cfg)],
+        ["node", "-e", script, str(Path(__file__).resolve().parent / "index.html"), json.dumps(data), json.dumps(cfg)],
         capture_output=True, text=True, timeout=30,
     )
     if out.returncode:
         raise AssertionError(out.stderr)
     return json.loads(out.stdout)
+
+
+def speed_frames(data, times, *, offline=(), card="card-speed", hover_at=None):
+    """Replay the same /data on one page. Run the registered refresh and drain its promises."""
+    return render(data, now=times[0], times=times, offlineAt=offline, card=card, hoverAt=hover_at, script=DOM + r"""
+(async () => {
+  const frames = [], tick = intervals.find(([ms]) => ms === 30000)[1];
+  for (const [i, t] of CFG.times.entries()) {
+    if (i) { CFG.now = t; CFG.offline = CFG.offlineAt.includes(t); tick(); }
+    await new Promise(resolve => setImmediate(resolve));
+    const card = ids["card-speed"], gauge = cls(card, "gauge")[0];
+    if (!i) cls(ids[CFG.card], "more")[0].on.click();
+    const held = ids.tip.hidden ? "" : ids.tip.textContent;
+    if (CFG.hoverAt) CFG.now = CFG.hoverAt;
+    gauge.on.pointermove({clientX: 0, clientY: 0});
+    frames.push({row: cls(card, "speeds")[0].kids[0].kids.map(n => n.textContent),
+      dots: cls(ids["card-burn"], "dot").length,
+      needles: cls(gauge, "needle").map(n => n.kids[1].attrs.stroke), trails: cls(gauge, "afterimage").length,
+      label: gauge.attrs["aria-label"], sheet: ids["sheet-body"].textContent,
+      held, tip: ids.tip.textContent, notice: ids.notices.textContent});
+  }
+  console.log(JSON.stringify(frames));
+})();
+""")
 
 
 def window(points, carry=None, remaining=50):
@@ -343,13 +372,30 @@ class SyntheticData(unittest.TestCase):
         self.assertEqual(m["top"], ["needle", "needle", "needle", "hub"])
         self.assertEqual([k["c"] for k in m["needles"]], ["var(--v-openai)", "var(--v-anthropic)", "var(--v-google)"])
 
-    def test_no_needle_without_full_6_and_12_hours_or_when_saturated(self):
-        part = [dict(hours=6, speed=1, provisional=False, seconds=21600), dict(hours=12, speed=1, provisional=True, seconds=30000)]
-        for case, row in (((None, 1.0), ["記録待ち", "残り50%"]), ((1.0, None), ["記録待ち", "残り50%"]), ((1.0, None, {"rates": part}), ["記録待ち", "残り50%"]),
-                          ((1.4, 1.2, {"remaining": 0}), ["上限に到達", ""])):
+    def test_short_and_independent_rates(self):
+        part = [dict(hours=6, speed=1, provisional=False, seconds=21600),
+                dict(hours=12, speed=0.5, provisional=True, seconds=28800)]
+        m = self.meter({"codex": (None, None, {"rates": part})})
+        self.assertEqual(m["rows"][0][1:], ["1.0x 12h 0.5x（短期）", "余裕あり"])
+        self.assertEqual((len(m["needles"]), len(m["trails"])), (1, 1))
+        for case, count, row in [
+            ((None, 0.5), 0, ["— 12h 0.5x", "余裕あり"]),
+            ((1.0, None), 1, ["1.0x", "—"]),
+            ((None, None), 0, ["記録待ち", "残り50%"]),
+            ((1.4, 1.2, {"remaining": 0}), 0, ["上限に到達", ""]),
+        ]:
             m = self.meter({"codex": case})
-            self.assertEqual((m["needles"], m["trails"]), ([], []))
+            self.assertEqual((len(m["needles"]), m["trails"]), (count, []))
             self.assertEqual(m["rows"], [["OpenAI"] + row])
+
+    def test_short_zero_and_missing_duration(self):
+        rates = [dict(hours=h, speed=0, provisional=True, seconds=600) for h in (6, 12)]
+        m = self.meter({"codex": (None, None, {"rates": rates})})
+        self.assertEqual(m["rows"][0][1:], ["0.0x（短期） 12h 0.0x（短期）", "余裕あり"])
+        self.assertEqual((len(m["needles"]), m["trails"]), (1, []))
+        for r in rates:
+            r.pop("seconds")
+        self.assertEqual(self.meter({"codex": (None, None, {"rates": rates})})["needles"], [])
 
     def test_row_shows_both_averages_and_no_trend(self):
         r = self.meter({"codex": (2.2, 0.4), "claude": (0.84, 0.98)})
@@ -391,6 +437,85 @@ class SyntheticData(unittest.TestCase):
         self.assertEqual(m["needles"][0]["c"], "var(--s-other)")
         self.assertIn("var(--s-other)", m["trails"][0]["style"])
         self.assertIn("最終記録 ", m["rows"][0][3])
+
+    def test_same_snapshot_expires_at_each_last_reading_deadline(self):
+        from usage import window
+
+        t = 1700000000
+        end = t + 3 * 86400
+        w = window([(t-43200, 10, end), (t-21600, 12, end), (t, 15, end)], t+21599)
+        data = dict(c=dict(at=t+21599, windows={"codex": w}, rows=[]), c_at=t+21599)
+        frames = speed_frames(data, [t+s for s in (21599, 21600, 21601, 43199, 43200, 43201)])
+        self.assertEqual([f["row"][1:3] for f in frames],
+                         [["0.8x 12h 0.7x", "余裕あり"]] + [["— 12h 0.7x", "余裕あり"]] * 3
+                         + [["記録待ち", "残り85%"]] * 2)
+        self.assertEqual([len(f["needles"]) for f in frames], [1, 0, 0, 0, 0, 0])
+        self.assertEqual([f["trails"] for f in frames], [1, 0, 0, 0, 0, 0])
+
+    def test_open_details_and_tooltip_drop_expired_values_even_offline(self):
+        from usage import window
+
+        t = 1700000000
+        end = t + 3 * 86400
+        w = window([(t-300, 10, end), (t, 11, end)], t+21599)
+        data = dict(c=dict(at=t+21599, windows={"codex": w}, rows=[]), c_at=t+21599)
+        first, six, late, both, back = speed_frames(
+            data, [t+21599, t+21600, t+22350, t+43200, t+43230],
+            offline=[t+21600, t+22350, t+43200])
+        self.assertIn("6時間20.16x 短期 5分", first["sheet"])
+        self.assertIn("針 20.16x（短期）・5分", first["tip"])
+        for f in (six, late, both, back):
+            self.assertNotIn("6時間20.16x", f["sheet"])
+            self.assertNotIn("針 20.16x", f["held"] + f["tip"])
+            self.assertNotIn("OpenAI 20.16x", f["label"])
+        self.assertIn("12時間20.16x 短期 5分", six["sheet"])
+        self.assertIn("端 20.16x（短期）・5分", six["tip"])
+        self.assertEqual(six["row"][1:], ["— 12h 20.16x（短期）", "約7時間で90%"])
+        self.assertIn("最終記録", late["row"][3])
+        self.assertIn("/data", both["notice"])
+        self.assertEqual(back["notice"], "")
+        for f in (both, back):
+            self.assertEqual(f["row"][1:3], ["記録待ち", "残り89%"])
+            self.assertNotIn("12時間20.16x", f["sheet"])
+            self.assertNotIn("20.16x", f["held"] + f["tip"] + f["label"])
+
+    def test_week_end_expires_saturation_and_rates_but_keeps_history(self):
+        from usage import window
+
+        t = 1700000000
+        end = t + 30
+        for used, expected in [(11, "1.7x（短期） 12h 1.7x（短期）"), (100, "上限に到達")]:
+            w = window([(t-3600, used-1, end), (t, used, end)], t)
+            data = dict(c=dict(at=t, windows={"codex": w}, rows=[]), c_at=t)
+            for card in ("card-speed", "card-burn"):
+                with self.subTest(used=used, card=card):
+                    first, due, after = speed_frames(data, [end-1, end, end+1], card=card)
+                    self.assertEqual(first["row"][1], expected)
+                    self.assertIn("上限に到達" if used == 100 else "1.68x", first["sheet"])
+                    for f in (due, after):
+                        self.assertEqual(f["row"][1:], ["記録待ち", "残量 欠測"])
+                        self.assertEqual((f["needles"], f["trails"], f["dots"]), ([], 0, 1))
+                        self.assertNotRegex(f["tip"] + f["label"], r"上限に到達|1\.7x|余裕あり")
+                        self.assertNotRegex(f["sheet"], r"上限に到達|1\.68x")
+
+    def test_hover_and_collection_can_straddle_a_deadline(self):
+        from usage import window
+
+        t = 1700000000
+        end = t + 3 * 86400
+        w = window([(t-3600, 10, end), (t, 10, end)], t+21599)
+        data = dict(c=dict(at=t+21599, windows={"codex": w}, rows=[]), c_at=t+21599)
+        before, = speed_frames(data, [t+21599], hover_at=t+21600)
+        self.assertEqual(before["row"][1:], ["0.0x（短期） 12h 0.0x（短期）", "余裕あり"])
+        self.assertIn("針 — / 端 0.0x（短期）", before["tip"])
+        data["c_at"] = t + 21601
+        received, later, last = speed_frames(data, [t+21601, t+86399, t+86400])
+        self.assertEqual(received["row"][1:], ["— 12h 0.0x（短期）", "余裕あり"])
+        self.assertEqual(received["needles"], [])
+        self.assertIn("最大24時間の平均0.00x", later["sheet"])
+        self.assertIn("最大24時間の平均記録待ち", last["sheet"])
+        self.assertNotIn("24時間0.00x", last["sheet"])
+        self.assertEqual(last["row"][1:3], ["記録待ち", "残り90%"])
 
     def test_needle_sweeps_once_per_value(self):
         windows = {"codex": (1.4, 1.2), "claude": (0.5, 0.5)}
