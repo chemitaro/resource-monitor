@@ -857,6 +857,8 @@ function windowList() {
   const c = data.c, t = now();
   if (!c || !c.windows) return [];
   const contractVendor = new Map(rowsOf().map((r) => [r.contract, r.vendor]));
+  // Use the configured provider even after the last detail expires. Older snapshots only have rows.
+  for (const [id, vendor] of Object.entries(c.contract_vendors || {})) contractVendor.set(id, vendor);
   const seen = new Map();
   return Object.entries(c.windows).map(([contract, w]) => {
     const vendor = contractVendor.get(contract) || contract;

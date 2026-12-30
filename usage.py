@@ -540,4 +540,7 @@ def collect():
     with db:
         db.execute("delete from events where t<?", (now - 90 * 86400,))
     db.close()
-    return dict(windows=windows, rows=rows, short=short, at=now, errors=errors)
+    return dict(
+        windows=windows, rows=rows, short=short, at=now, errors=errors,
+        contract_vendors=contracts,
+    )

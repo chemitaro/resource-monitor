@@ -430,6 +430,58 @@ class SyntheticData(unittest.TestCase):
         self.assertEqual(m["rows"][0][2], "余裕あり")
         self.assertAlmostEqual(float(m["lasting"][0][0].split()[1]), 176, places=0)
 
+    def test_contract_vendors_precede_aliases_and_rows(self):
+        from usage import window
+
+        t = 1700000000
+        reset = t + 302400
+        # One point in 112 min = 0.9x. In 3.5 days this uses 45 of the remaining 50.
+        w = window([(t - 6720, 49, reset), (t, 50, reset)], t)
+        vendors = {"openai": "antigravity", "gemini": "codex", "east": "antigravity"}
+        row = dict(contract="east", vendor="claude", t=t, project="sample", role="unknown",
+                   issue="-", tokens=1, cache=0, a=None, e=None)
+        c = dict(windows={k: w for k in vendors}, rows=[row], contract_vendors=vendors)
+        page = render(dict(c=c, c_at=t), now=t)
+        m = page["meter"]
+        self.assertEqual([r[1] for r in m["rows"]], ["0.9x（短期） 12h 0.9x（短期）"] * 3)
+        self.assertEqual([r[2] for r in m["rows"]], ["余裕あり", "約3.1日で90%", "余裕あり"])
+        self.assertEqual([fill for _, fill in m["lasting"]],
+                         ["var(--v-google)", "var(--v-openai)", "var(--v-google)"])
+        self.assertEqual(page["speedSheet"].count("100%まで持つ速さ1.00x"), 2)
+        self.assertIn("90%まで持つ速さ0.80x", page["speedSheet"])
+
+    def test_alias_distinguishes_a_short_zero_from_no_rate(self):
+        from usage import window
+
+        t = 1700000000
+        start = t - 900
+        first = (t, 0, start + 604800)
+        windows = {
+            "east": window([(start - 1, 63, start), first], t, window_minutes=10080),
+            "west": window([first], t, window_minutes=10080),
+        }
+        c = dict(windows=windows, rows=[], contract_vendors=dict.fromkeys(windows, "antigravity"))
+        page = render(dict(c=c, c_at=t), now=t)
+        m = page["meter"]
+        self.assertEqual([r[1:] for r in m["rows"]], [
+            ["0.0x（短期） 12h 0.0x（短期）", "余裕あり"], ["記録待ち", "残り100%"]])
+        self.assertEqual(len(page["burnDots"]), 2)
+        self.assertIn("Antigravity", page["burn"])
+        self.assertIn("Antigravity", page["burnSheet"])
+        self.assertEqual([n["c"] for n in m["needles"]], ["var(--v-google)"])
+        self.assertEqual([fill for _, fill in m["lasting"]], ["var(--v-google)"] * 2)
+
+    def test_legacy_windows_keep_row_and_name_fallbacks(self):
+        t = 1700000000
+        w = self.rated(0.9, 0.9, dict(reset=t + 302400, asof=t))
+        row = dict(contract="east", vendor="antigravity", t=t, project="sample", role="unknown",
+                   issue="-", tokens=1, cache=0, a=None, e=None)
+        c = dict(windows={"east": w, "antigravity": w, "west": w}, rows=[row])
+        m = render(dict(c=c, c_at=t), now=t)["meter"]
+        self.assertEqual([r[2] for r in m["rows"]], ["余裕あり", "余裕あり", "約3.1日で90%"])
+        self.assertEqual([fill for _, fill in m["lasting"]],
+                         ["var(--v-google)", "var(--v-google)", "var(--s-other)"])
+
     def test_late_collection_greys_the_needle_and_shows_the_last_reading(self):
         fresh = self.meter({"codex": (1.4, 1.2)}, age=700)
         self.assertEqual((fresh["needles"][0]["c"], len(fresh["rows"][0])), ("var(--v-openai)", 3))
