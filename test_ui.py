@@ -58,6 +58,7 @@ class Text extends Node { constructor(t) { super("#text"); this._text = t; } }
 globalThis.Node = Node;
 const ids = {}, docOn = {}, intervals = [], fetched = [];
 const CFG = JSON.parse(process.argv[3] || "{}");
+const store = CFG.store || {};
 if (Number.isFinite(CFG.now)) Date.now = () => CFG.now * 1000;
 globalThis.document = {
   hidden: !!CFG.hidden, documentElement: { dataset: {} },
@@ -65,7 +66,7 @@ globalThis.document = {
   createElement: (t) => new Node(t), createElementNS: (_, t) => new Node(t), createTextNode: (t) => new Text(t),
   addEventListener(ev, fn) { docOn[ev] = fn; },
 };
-Object.assign(globalThis, { innerWidth: 1200, innerHeight: 800, addEventListener() {}, setInterval(fn, ms) { intervals.push([ms, fn]); }, matchMedia: () => ({ matches: false }), localStorage: { getItem: () => null, setItem() {} }, location: { href: "http://example.test/" } });
+Object.assign(globalThis, { innerWidth: 1200, innerHeight: 800, addEventListener() {}, setInterval(fn, ms) { intervals.push([ms, fn]); }, matchMedia: () => ({ matches: false }), localStorage: { getItem: (k) => { if (CFG.noStore) throw new Error("blocked"); return k in store ? store[k] : null; }, setItem(k, v) { if (CFG.noStore) throw new Error("blocked"); store[k] = String(v); } }, location: { href: "http://example.test/" } });
 const DATA = JSON.parse(process.argv[2]);
 // /agents answers are taken in order from CFG.agents: {body, delay} or {fail: true, delay}.
 const plan = Array.isArray(CFG.agents) ? CFG.agents.slice() : [];
@@ -90,9 +91,11 @@ const cls = (n, c) => (n.attrs.class === c ? [n] : []).concat(n.kids.flatMap((k)
 """
 
 SHIM = DOM + r"""
-// Later steps: "click:<i>" presses row i's title, "tick" runs the 10-second timer, "hide" hides the page, "visible" fires the return-to-page handler.
+// Later steps: "click:<i>" presses row i's title, "fold:<i>" its fold mark, "sum:<i>" its folded count, "all" the heading's switch, "tick" runs the 10-second timer, "hide" hides the page, "visible" fires the return-to-page handler.
 for (const [i, how] of (CFG.after || []).entries()) setTimeout(() => {
-  if (how.startsWith("click:")) { const b = cls(ids["card-orca"], "orow")[+how.slice(6)].kids.find((k) => k.tag === "button"); b.on.click(); }
+  if (how.startsWith("click:")) { cls(cls(ids["card-orca"], "orow")[+how.slice(6)], "orow__title")[0].on.click(); }
+  else if (/^(fold|sum):/.test(how)) { const [c, i] = how.split(":"); cls(cls(ids["card-orca"], "orow")[+i], "o" + c)[0].on.click(); }
+  else if (how === "all") cls(ids["card-orca"], "linkbtn")[0].on.click();
   else if (how === "data") { Object.assign(DATA, CFG.next || {}); for (const [ms, fn] of intervals) if (ms === 30000) fn(); }
   else if (how === "hide") document.hidden = true;
   else if (how === "visible") { document.hidden = false; docOn.visibilitychange(); }
@@ -135,13 +138,16 @@ setTimeout(() => {
     orcaHead: cls(ids["card-orca"], "ohead").map((h) => h.kids.map((k) => k.textContent)),
     orcaStale: cls(ids["card-orca"], "upd").map((u) => "data-stale" in u.attrs),
     orcaRows: cls(ids["card-orca"], "orow").map((n) => { const mark = cls(n, "omark")[0];
-      return { depth: n.attrs["data-depth"] || null, dim: "data-dim" in n.attrs, st: mark.attrs["data-st"], text: n.kids.filter((k) => k.attrs.class !== "odet").map((k) => k.textContent).join(""),
+      return { depth: n.attrs["data-depth"] || null, dim: "data-dim" in n.attrs, st: mark.attrs["data-st"], text: n.kids.filter((k) => k.attrs.class !== "odet" && k.attrs.class !== "ofold").map((k) => k.textContent).join(""),
         logo: mark.kids[0].kids.map((p) => p.attrs.fill), badge: mark.kids.length > 1,
         facts: cls(n, "orow__facts")[0].kids.map((k) => k.textContent), use: cls(n, "use").map((k) => [k.textContent, k.attrs.title]),
-        title: (({ tag, attrs }) => ({ tag, type: attrs.type, expanded: attrs["aria-expanded"], controls: attrs["aria-controls"], key: attrs["data-key"] || null }))(n.kids.find((k) => k.tag === "button")),
+        title: (({ tag, attrs }) => ({ tag, type: attrs.type, expanded: attrs["aria-expanded"], controls: attrs["aria-controls"], key: attrs["data-key"] || null }))(cls(n, "orow__title")[0]),
+        fold: cls(n, "ofold").map((k) => [k.tag, k.textContent, k.attrs["aria-expanded"], k.attrs["aria-label"]])[0] || null,
+        sum: cls(n, "osum").map((k) => [k.tag, k.textContent, k.attrs["aria-expanded"]])[0] || null,
         panel: cls(n, "odet").map((d) => ({ id: d.attrs.id, hidden: "hidden" in d.attrs, last: n.kids[n.kids.length - 1] === d,
           items: Object.fromEntries(d.kids[0].kids.reduce((a, k, i, all) => k.tag === "dt" ? a.concat([[k.textContent, all[i + 1].textContent]]) : a, [])) }))[0] }; }),
     orcaMore: cls(ids["card-orca"], "omore").map((n) => n.textContent),
+    orcaAll: cls(ids["card-orca"], "linkbtn").map((k) => k.textContent), store,
     agentFetches: fetched.filter((p) => p === "/agents").length,
     intervalsMs: intervals.map(([ms]) => ms),
     burnLines: polys(ids["card-burn"]).length, burnPoly: polys(ids["card-burn"]), gemPoly: polys(ids["card-gemini"]),
@@ -874,8 +880,108 @@ class SyntheticData(unittest.TestCase):
         self.assertIn(".orow__title .proj { display: none; }", css)
         self.assertNotIn(".model", css)
         self.assertNotIn(".effort", css)
-        self.assertIn(".orow__facts { grid-column: 2 / -1; flex-wrap: wrap;", css)
+        self.assertIn(".orow__facts { grid-column: 3 / -1; flex-wrap: wrap;", css)
         self.assertIn("text-overflow: ellipsis", PAGE[PAGE.index(".orow__title {"):][:200])
+
+    FOLD = "resource-monitor-orca-folded"
+
+    def fold_body(self, sizes=(0, 3, 25), **o):
+        """Synthetic groups g0, g1, ... with the given numbers of members; the last group has two members that need someone."""
+        rows = []
+        for g, size in enumerate(sizes):
+            rows.append({"key": f"g{g}", "name": f"lead {g}", "status": "working", "vendor": "claude", "depth": 0, "working": size, "total": size + 5})
+            for i in range(size):
+                rows.append({"key": f"g{g}m{i}", "name": f"member {g}-{i}", "status": "working", "vendor": "codex", "depth": 1 + i % 3, "dim": False})
+        if sizes[-1] == 25:
+            rows[-1].update(status="waiting")
+            rows[-2].update(status="blocked")
+            rows[-3].update(status="working", urgent=True)  # orca-web marks an open question
+            rows[-4].update(status="monitoring")
+            rows[-5].update(status="done", dim=True)        # a finished parent, shown for structure only
+        body = {"at": time.time() - 5, "stale": False, "running": len(sizes), "rows": rows}
+        body.update(o)
+        return body
+
+    def keys(self, r):
+        return [x["title"]["key"] for x in r["orcaRows"]]
+
+    def test_agents_list_everyone_at_first_and_mark_only_groups_with_members(self):
+        r = render(self.base(), agents=[{"body": self.fold_body()}])
+        self.assertEqual(len(r["orcaRows"]), 31)
+        self.assertEqual(r["orcaMore"], [])
+        rows = {x["title"]["key"]: x for x in r["orcaRows"]}
+        self.assertIsNone(rows["g0"]["fold"])
+        self.assertEqual(rows["g1"]["fold"], ["button", "▾", "true", "lead 1の配下"])
+        self.assertEqual({k for k, x in rows.items() if x["fold"]}, {"g1", "g2"})
+        self.assertFalse(any(x["sum"] for x in rows.values()))
+        self.assertIn("配下 3/8", rows["g1"]["text"])
+        self.assertEqual(r["orcaAll"], ["すべて畳む"])
+        self.assertEqual(r["store"], {})
+
+    def test_agents_folded_group_is_one_line_with_a_breakdown_and_keeps_urgent_rows(self):
+        r = render(self.base(), agents=[{"body": self.fold_body()}], after=["fold:1"])
+        self.assertEqual(self.keys(r)[:3], ["g0", "g1", "g2"])
+        self.assertEqual(r["orcaRows"][1]["fold"][1:3], ["▸", "false"])
+        self.assertEqual(r["orcaRows"][1]["sum"], ["button", "配下 3（作業中 3）", "false"])
+        self.assertNotIn("3/8", r["orcaRows"][1]["text"])
+        self.assertEqual(r["orcaRows"][1]["title"]["expanded"], "false")  # the details did not open
+        r = render(self.base(), agents=[{"body": self.fold_body()}], after=["fold:5"])
+        self.assertEqual(self.keys(r)[5:], ["g2", "g2m22", "g2m23", "g2m24"])
+        self.assertEqual([x["st"] for x in r["orcaRows"][6:]], ["working", "blocked", "waiting"])
+        self.assertEqual(r["orcaRows"][5]["sum"][1], "配下 24（作業中 22・待ち 2）")
+        # Both the count and the mark open it again; the name still opens the details.
+        for press in ("sum:5", "fold:5"):
+            r = render(self.base(), agents=[{"body": self.fold_body()}], after=["fold:5", press])
+            self.assertEqual(len(r["orcaRows"]), 31)
+        r = render(self.base(), agents=[{"body": self.fold_body()}], after=["fold:5", "click:5"])
+        self.assertEqual(len(r["orcaRows"]), 9)
+        self.assertEqual(r["orcaRows"][5]["title"]["expanded"], "true")
+
+    def test_agents_fold_all_and_open_all(self):
+        r = render(self.base(), agents=[{"body": self.fold_body()}], after=["all"])
+        self.assertEqual(self.keys(r), ["g0", "g1", "g2", "g2m22", "g2m23", "g2m24"])
+        self.assertEqual(r["orcaAll"], ["すべて開く"])
+        r = render(self.base(), agents=[{"body": self.fold_body()}], after=["all", "all"])
+        self.assertEqual((len(r["orcaRows"]), r["orcaAll"]), (31, ["すべて畳む"]))
+        # One group still open: the switch folds the rest.
+        r = render(self.base(), agents=[{"body": self.fold_body()}], after=["fold:1"])
+        self.assertEqual(r["orcaAll"], ["すべて畳む"])
+        r = render(self.base(), agents=[{"body": self.fold_body((0, 0))}])
+        self.assertEqual(r["orcaAll"], [])
+
+    def test_agents_folds_survive_refresh_and_reload_and_new_members_only_raise_the_count(self):
+        first, more = self.fold_body((3, 2)), self.fold_body((4, 2))
+        r = render(self.base(), agents=[{"body": first}, {"body": more}], after=["fold:0", "tick"], wait=120)
+        self.assertEqual(r["agentFetches"], 2)
+        self.assertEqual(self.keys(r), ["g0", "g1", "g1m0", "g1m1"])
+        self.assertEqual(r["orcaRows"][0]["sum"][1], "配下 4（作業中 4）")
+        self.assertEqual(json.loads(r["store"][self.FOLD]), ["g0"])
+        # A new page in the same browser.
+        r = render(self.base(), agents=[{"body": more}], store=r["store"])
+        self.assertEqual(self.keys(r), ["g0", "g1", "g1m0", "g1m1"])
+
+    def test_agents_forget_folds_of_ended_groups_only_on_a_confirmed_answer(self):
+        store = {self.FOLD: json.dumps(["g0", "gone"])}
+        body = self.fold_body((3, 2))
+        r = render(self.base(), agents=[{"body": body}], store=store)
+        self.assertEqual(json.loads(r["store"][self.FOLD]), ["g0"])
+        for unread in ({"fail": True}, {"body": dict(body, stale=True, rows=[])}):
+            r = render(self.base(), agents=[unread], store=store)
+            self.assertEqual(json.loads(r["store"][self.FOLD]), ["g0", "gone"])
+
+    def test_agents_fold_without_usable_storage(self):
+        for cfg in ({"noStore": True}, {"store": {self.FOLD: "{broken"}}, {"store": {self.FOLD: "7"}}):
+            body = self.fold_body((3, 2))
+            r = render(self.base(), agents=[{"body": body}, {"body": body}], after=["fold:0", "tick"], wait=120, **cfg)
+            self.assertEqual(self.keys(r), ["g0", "g1", "g1m0", "g1m1"])
+
+    def test_agents_older_orca_web_still_says_how_many_are_cut(self):
+        body = self.fold_body((3,))
+        body["rows"][-1]["more"] = 2
+        self.assertEqual(render(self.base(), agents=[{"body": body}])["orcaMore"], ["…ほか 2"])
+        r = render(self.base(), agents=[{"body": body}], after=["fold:0"])
+        self.assertEqual(r["orcaRows"][0]["sum"][1], "配下 5（作業中 3・ほか 2）")
+        self.assertEqual(r["orcaMore"], [])
 
     def test_agents_none_running(self):
         r = render(self.base(), agents=[{"body": {"at": time.time(), "stale": False, "running": 0, "rows": []}}])
