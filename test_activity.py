@@ -40,7 +40,7 @@ class Activity(unittest.TestCase):
             working=1,
             total=2,
             more=1,
-            team=[dict(row(2, "monitoring"), depth=1, dim=False)],
+            team=[dict(row(2, "monitoring"), depth=1, dim=False, urgent=True)],
         )
         page = dict(
             schema="orca-web.monitor/v1",
@@ -169,6 +169,8 @@ class Activity(unittest.TestCase):
             self.assertFalse(rows[0]["dim"])
             self.assertEqual(rows[1]["depth"], 1)
             self.assertEqual(rows[1]["more"], 1)
+            # An orca-web without the mark reads as not urgent.
+            self.assertEqual([r["urgent"] for r in rows[:3]], [False, True, False])
             self.assertNotIn("chat:agent-session:", str(stats))
             # The conversation title passes through; an orca-web without it still works.
             self.assertIsNone(rows[0]["subtitle"])

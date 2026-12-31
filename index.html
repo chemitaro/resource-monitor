@@ -363,16 +363,22 @@ button.tile.qtile { grid-column: span 2; height: auto; min-height: 90px; contain
 .orca [data-st="done"] { --st: var(--st-done); --st-bg: var(--st-done-bg); --st-line: var(--st-done-line); --st-ink: var(--st-done-ink); }
 .orca [data-st="unknown"] { --st: var(--st-unknown); --st-bg: var(--st-unknown-bg); --st-line: var(--st-unknown-line); --st-ink: var(--st-unknown-ink); }
 .orca { padding-bottom: 10px; }
-.ohead { display: flex; align-items: baseline; gap: 8px; }
+.ohead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .ohead h3 { margin: 0; font-size: 15px; }
 .ohead .n { font-size: 13px; color: var(--ds-text-2); font-variant-numeric: tabular-nums; }
 .ohead .upd { margin-left: auto; font-size: 11px; color: var(--ds-faint); font-family: var(--ds-font-mono); white-space: nowrap; }
 .ohead .upd[data-stale] { color: var(--ds-warn-ink); }
 .otree { margin: 0; padding: 0; list-style: none; }
-/* Row columns: [indent] mark state title facts. Facts is one flex cell, so a short value can be added without new columns. */
-.orow { display: grid; grid-template-columns: 22px auto minmax(0, 1fr) auto; align-items: center; gap: 0 6px; min-height: 32px; padding: 4px 2px; border-top: 1px solid var(--ds-border); }
+/* Row columns: fold (or indent) mark state title facts. Facts is one flex cell, so a short value can be added without new columns. */
+.orow { display: grid; grid-template-columns: 24px 22px auto minmax(0, 1fr) auto; align-items: center; gap: 0 6px; min-height: 32px; padding: 4px 2px; border-top: 1px solid var(--ds-border); }
 .orow:first-child { border-top: 0; }
-.orow[data-depth] { grid-template-columns: calc(min(var(--d, 1), 6) * 14px) 22px auto minmax(0, 1fr) auto; }
+.orow[data-depth] { grid-template-columns: calc(min(var(--d, 1), 6) * 14px + 24px) 22px auto minmax(0, 1fr) auto; }
+.ofold { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--ds-muted); font-size: 20px; line-height: 1; cursor: pointer; }
+.ofold:hover { background: var(--ds-surface-2); color: var(--ds-text); }
+/* The folded count sits beside the name and drops below it only when both do not fit. */
+.orow__name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
+.osum { flex: none; max-width: 100%; min-height: 24px; padding: 0 6px; border: 0; border-radius: 4px; background: var(--ds-surface-2); color: var(--ds-text-2); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+.osum:hover { text-decoration: underline; }
 .orow[data-dim] > :not(.orow__tree) { opacity: .5; }
 .orow__tree, .omore__tree { color: var(--ds-faint); font-family: var(--ds-font-mono); font-size: 12px; text-align: right; }
 .omark { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--st-line); background: var(--st-bg); color: var(--ds-text); }
@@ -383,16 +389,16 @@ button.tile.qtile { grid-column: span 2; height: auto; min-height: 90px; contain
 .omark .badge-ico { position: absolute; right: -5px; bottom: -4px; width: 12px; height: 12px; padding: 1px; border-radius: 50%; background: var(--ds-surface); color: var(--st); box-shadow: 0 0 0 1px var(--st-line); }
 .ost { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--st-bg); color: var(--st-ink); white-space: nowrap; }
 /* On a narrow row the small text gives way first, the name last. */
-.orow__title { display: flex; align-items: baseline; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; margin: 0; padding: 0; border: 0; background: none; color: inherit; font-family: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+.orow__title { display: flex; align-items: baseline; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; margin: 0; padding: 0; border: 0; background: none; color: inherit; font-family: inherit; line-height: inherit; text-align: left; max-width: 100%; cursor: pointer; }
 .orow__title:hover { text-decoration: underline; text-decoration-color: var(--ds-faint); }
 .orow__title .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .orow__title .sub, .orow__title .proj { flex: 0 99999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ds-faint); font-size: 11px; margin-left: 6px; }
 .orow__title .kids { flex: none; font-size: 11px; color: var(--ds-text-2); background: var(--ds-surface-2); border-radius: 4px; padding: 0 5px; margin-left: 4px; }
 .orow__facts { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--ds-muted); font-family: var(--ds-font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .orow__facts .use { color: var(--ds-text-2); }
-.omore { display: grid; grid-template-columns: calc(min(var(--d, 0), 6) * 14px + 22px) auto; gap: 0 6px; padding: 0 2px 4px; font-size: 11px; color: var(--ds-muted); }
-.odet { grid-column: 1 / -1; margin: 2px 0 4px 50px; font-size: 12px; color: var(--ds-muted); }
-.orow[data-depth] .odet { margin-left: calc(min(var(--d, 1), 6) * 14px + 50px); }
+.omore { display: grid; grid-template-columns: calc(min(var(--d, 0), 6) * 14px + 46px) auto; gap: 0 6px; padding: 0 2px 4px; font-size: 11px; color: var(--ds-muted); }
+.odet { grid-column: 1 / -1; margin: 2px 0 4px 80px; font-size: 12px; color: var(--ds-muted); }
+.orow[data-depth] .odet { margin-left: calc(min(var(--d, 1), 6) * 14px + 80px); }
 .odet[hidden] { display: none; }
 .odet dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; }
 .odet dt { color: var(--ds-faint); }
@@ -400,10 +406,9 @@ button.tile.qtile { grid-column: span 2; height: auto; min-height: 90px; contain
 /* Phone: two lines. The title shrinks (ellipsis); elapsed, model, effort and cost always stay visible on the second line. */
 @media (max-width: 480px) {
   .orow__title .proj { display: none; }
-  .orow { grid-template-columns: 22px auto minmax(0, 1fr); }
-  .orow[data-depth] { grid-template-columns: calc(min(var(--d, 1), 6) * 10px) 22px auto minmax(0, 1fr); }
-  .orow__facts { grid-column: 2 / -1; flex-wrap: wrap; white-space: normal; font-size: 10px; }
-  .orow[data-depth] .orow__facts { grid-column: 3 / -1; }
+  .orow { grid-template-columns: 24px 22px auto minmax(0, 1fr); }
+  .orow[data-depth] { grid-template-columns: calc(min(var(--d, 1), 6) * 10px + 24px) 22px auto minmax(0, 1fr); }
+  .orow__facts { grid-column: 3 / -1; flex-wrap: wrap; white-space: normal; font-size: 10px; }
   .orow__facts > * { white-space: nowrap; }
   .odet, .orow[data-depth] .odet { margin-left: 20px; }
 }
@@ -1696,10 +1701,52 @@ function orcaDetails(r, id) {
     ["待ちの理由", raw(r.reason)],
   ].filter(Boolean).map(([k, v]) => [el("dt", null, k), el("dd", null, v)])));
 }
-function orcaRow(r) {
+// Groups: a depth-0 row and the rows below it. Everyone is listed at first; a group folds to one line, and the folded
+// groups are remembered in this browser by the server's stable key (a one-way digest, never a name).
+const FOLD_KEY = "resource-monitor-orca-folded";
+let foldedKeys = new Set();
+function readFolded() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FOLD_KEY));
+    if (Array.isArray(saved)) foldedKeys = new Set(saved.filter((k) => typeof k === "string" && k));
+  } catch {}
+}
+function saveFolded() { try { localStorage.setItem(FOLD_KEY, JSON.stringify([...foldedKeys])); } catch {} }
+function setFolded(keys, fold) {
+  readFolded();  // another tab may have changed it
+  for (const k of keys) if (fold) foldedKeys.add(k); else foldedKeys.delete(k);
+  saveFolded();
+  renderOrca();
+}
+const isChild = (r) => isNum(r.depth) && r.depth > 0;
+function orcaGroups(rows) {
+  const groups = [];
+  for (const r of rows) {
+    if (isChild(r) && groups.length) groups[groups.length - 1].kids.push(r);
+    else groups.push({ lead: r, kids: [] });
+  }
+  for (const g of groups) g.key = g.kids.length && !isChild(g.lead) ? rowKey(g.lead) : null;  // null: nothing to fold
+  return groups;
+}
+// Folding never hides a row that needs someone.
+const needsSomeone = (r) => r.urgent === true || ["blocked", "waiting"].includes(stKey(r.status));
+const SUM_PARTS = [["作業中", ["working", "monitoring", "live"]], ["待ち", ["blocked", "waiting"]], ["完了", ["done"]], ["不明", ["unknown"]]];
+// Finished parents listed only to show the structure (dim) are not counted. An older orca-web cuts the list and sends the rest as "more".
+function foldedText(g) {
+  const kids = g.kids.filter((r) => r.dim !== true), last = g.kids[g.kids.length - 1].more, more = isNum(last) && last > 0 ? last : 0;
+  const parts = SUM_PARTS.map(([label, states]) => [label, kids.filter((r) => states.includes(stKey(r.status))).length]).concat([["ほか", more]]);
+  return `配下 ${n(kids.length + more)}（${parts.filter(([, c]) => c).map(([label, c]) => `${label} ${n(c)}`).join("・")}）`;
+}
+function orcaGroup(g) {
+  const folded = !!g.key && foldedKeys.has(g.key);
+  const fold = g.key ? { key: g.key, folded, text: folded ? foldedText(g) : null } : null;
+  if (!folded) return [orcaRow(g.lead, fold), orcaMore(g.lead), g.kids.map((r) => [orcaRow(r), orcaMore(r)])];
+  return [orcaRow(g.lead, fold), g.kids.filter(needsSomeone).map((r) => orcaRow({ ...r, depth: 1 }))];
+}
+function orcaRow(r, fold = null) {
   const depth = isNum(r.depth) && r.depth > 0 ? Math.floor(r.depth) : 0;
   const st = stKey(r.status), key = rowKey(r), id = `odet-${++detailSeq}`;
-  const kids = isNum(r.total) && r.total > 0 ? `配下 ${isNum(r.working) ? n(r.working) : "—"}/${n(r.total)}` : null;
+  const kids = !(fold && fold.folded) && isNum(r.total) && r.total > 0 ? `配下 ${isNum(r.working) ? n(r.working) : "—"}/${n(r.total)}` : null;
   let open = !!key && openKeys.has(key);
   // The name is orca-web's (Orca's own); the conversation title follows only when it differs, else the project as before.
   const name = typeof r.name === "string" && r.name ? r.name : "名前なし";
@@ -1718,10 +1765,15 @@ function orcaRow(r) {
     if (key) { if (open) openKeys.add(key); else openKeys.delete(key); }
   });
   return el("li", { class: "orow", "data-depth": depth || null, "data-dim": r.dim === true || null, vars: depth ? { "--d": depth } : null },
-    depth ? el("span", { class: "orow__tree", "aria-hidden": "true" }, "└") : null,
+    depth ? el("span", { class: "orow__tree", "aria-hidden": "true" }, "└")
+      : fold ? el("button", { class: "ofold", type: "button", "aria-expanded": String(!fold.folded), "aria-label": `${name}の配下`, "data-key": `fold:${fold.key}`,
+        on: { click: () => setFolded([fold.key], !fold.folded) } }, fold.folded ? "▸" : "▾")
+      : el("span", { "aria-hidden": "true" }),
     orcaMark(r),
     el("span", { class: "ost", "data-st": st }, ORCA_STATES[st]),
-    title,
+    el("span", { class: "orow__name" }, title,
+      fold && fold.folded ? el("button", { class: "osum", type: "button", "aria-expanded": "false", title: "配下を開く", "data-key": `sum:${fold.key}`,
+        on: { click: () => setFolded([fold.key], false) } }, fold.text) : null),
     el("span", { class: "orow__facts" }, ROW_FACTS.map((f) => f(r))),
     panel);
 }
@@ -1749,18 +1801,31 @@ function renderOrca() {
   const count = fresh && isNum(body.running) ? `${n(body.running)}組` : "—";
   const upd = ok === null ? "" : fresh ? `更新 ${hms(body.at)}` : `未確認・最終 ${hms(body && body.at)}`;
   const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
-  const items = rows.flatMap((r) => [orcaRow(r), orcaMore(r)]);
+  const groups = orcaGroups(rows), foldable = groups.map((g) => g.key).filter(Boolean);
+  readFolded();
+  // Forget folded groups that have ended, but only on a confirmed answer: a failed or stale one says nothing about them.
+  if (fresh) {
+    const present = new Set(rows.map(rowKey)), gone = [...foldedKeys].filter((k) => !present.has(k));
+    for (const k of gone) foldedKeys.delete(k);
+    if (gone.length) saveFolded();
+  }
+  const anyOpen = foldable.some((k) => !foldedKeys.has(k));
   fill(card,
     el("div", { class: "ohead" }, el("h3", null, "稼働中"), el("span", { class: "n" }, count),
+      foldable.length ? el("button", { class: "linkbtn", type: "button", "data-key": "fold-all", on: { click: () => setFolded(foldable, anyOpen) } }, anyOpen ? "すべて畳む" : "すべて開く") : null,
       upd ? el("span", { class: "upd", "data-stale": !fresh || null }, upd) : null),
-    rows.length ? el("ul", { class: "otree", "aria-label": "稼働中のエージェント" }, items)
+    rows.length ? el("ul", { class: "otree", "aria-label": "稼働中のエージェント" }, groups.map(orcaGroup))
       : el("p", { class: "empty" }, ok === null ? "取得中です。"
         : fresh && body.running === 0 ? "稼働中のエージェントはありません。"
         : body && isNum(body.at) ? `Orca の状態を読めていません。最後に読めたのは ${hms(body.at)} です。` : "Orca の状態を読めていません。"));
-  // Forget open rows that are gone; give focus back to the same row's title after the refresh.
+  // Forget open rows that are gone; give focus back to the same button after the refresh (an opened count to its group's fold button).
   const live = new Set(rows.map(rowKey));
   for (const k of openKeys) if (!live.has(k)) openKeys.delete(k);
-  if (focused) for (const b of card.querySelectorAll ? card.querySelectorAll("button.orow__title") : []) if (b.dataset.key === focused) { b.focus(); break; }
+  if (focused && card.querySelectorAll) {
+    const buttons = [...card.querySelectorAll("button[data-key]")];
+    const back = buttons.find((b) => b.dataset.key === focused) || buttons.find((b) => b.dataset.key === focused.replace(/^sum:/, "fold:"));
+    if (back) back.focus();
+  }
 }
 
 // ---------- pies ----------

@@ -198,6 +198,7 @@ def agent_card(page, windows=None, now=None):
                 since=timestamp(node.get("since")),
                 depth=node.get("depth", 0),
                 dim=node.get("dim", False),
+                urgent=node.get("urgent") is True,
                 cost=totals(parts),
                 hour=totals(parts, True),
                 reason={"blocked": "許可待ち", "waiting": "入力待ち"}.get(
